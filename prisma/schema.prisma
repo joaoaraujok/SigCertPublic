@@ -1,0 +1,163 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRole {
+  ADMIN
+  SUPERADMIN
+}
+
+enum CertificateStatus {
+  VALID
+  REVOKED
+}
+
+enum EventType {
+  PUBLIC_SEARCH
+  CERTIFICATE_DOWNLOAD
+  VALIDATION_SUCCESS
+  VALIDATION_FAILED
+}
+
+enum BatchStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model AdminUser {
+  id           String    @id @default(uuid())
+  name         String
+  email        String    @unique
+  passwordHash String
+  role         AdminRole @default(ADMIN)
+  createdAt    DateTime  @default(now())
+}
+
+model Module {
+  id               String               @id @default(uuid())
+  code             String               @unique // Ex: MOD-2025-001
+  name             String
+  periodLabel      String               // Ex: "Fevereiro a Novembro de 2025"
+  startMonth       Int?
+  startYear        Int?
+  endMonth         Int?
+  endYear          Int?
+  workloadHours    Int                  // Ex: 48
+  validationPrefix String               @default("ARAPIRACA")
+  validationYear   Int                  @default(2026)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  syllabusItems     SyllabusItem[]
+  template          CertificateTemplate?
+  enrollments       Enrollment[]
+  events            AccessEvent[]
+  generationBatches GenerationBatch[]
+}
+
+model SyllabusItem {
+  id          String @id @default(uuid())
+  moduleId    String
+  order       Int
+  contentType String // Ex: "MÓDULO I", "SEMINÁRIO"
+  contentName String
+  hours       Int
+
+  module Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@index([moduleId, order])
+}
+
+model CertificateTemplate {
+  id            String   @id @default(uuid())
+  moduleId      String   @unique
+  frontImageKey String
+  backImageKey  String
+  layoutConfig  Json     // Tipado em TS/Zod: posições %, min/max, fontes, texto template
+  updatedAt     DateTime @updatedAt
+
+  module Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+}
+
+model Participant {
+  id        String   @id @default(uuid())
+  fullName  String
+  cpf       String   @unique @db.VarChar(11) // Sempre string com zeros à esquerda
+  email     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  enrollments Enrollment[]
+
+  @@index([email])
+}
+
+model Enrollment {
+  id            String   @id @default(uuid())
+  moduleId      String
+  participantId String
+  createdAt     DateTime @default(now())
+
+  module      Module       @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  participant Participant  @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  certificate Certificate?
+
+  @@unique([moduleId, participantId])
+  @@index([participantId])
+}
+
+model Certificate {
+  id             String            @id @default(uuid())
+  enrollmentId   String            @unique
+  validationCode String            @unique // Ex: "ARAPIRACA2026/123456"
+  pdfStorageKey  String
+  status         CertificateStatus @default(VALID)
+  generatedAt    DateTime          @default(now())
+
+  enrollment Enrollment    @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  events     AccessEvent[]
+
+  @@index([validationCode])
+  @@index([status, generatedAt])
+}
+
+model AccessEvent {
+  id            String    @id @default(uuid())
+  eventType     EventType
+  moduleId      String?
+  certificateId String?
+  metadata      Json?     // Ex: { searchBy: "CPF" | "EMAIL" }
+  createdAt     DateTime  @default(now())
+
+  module      Module?      @relation(fields: [moduleId], references: [id], onDelete: SetNull)
+  certificate Certificate? @relation(fields: [certificateId], references: [id], onDelete: SetNull)
+
+  @@index([eventType, createdAt])
+  @@index([moduleId, createdAt])
+  @@index([certificateId])
+  @@index([createdAt])
+}
+
+model GenerationBatch {
+  id                 String      @id @default(uuid())
+  moduleId           String
+  status             BatchStatus @default(PENDING)
+  totalCount         Int         @default(0)
+  processedCount     Int         @default(0)
+  failedCount        Int         @default(0)
+  regenerateExisting Boolean     @default(false)
+  errorLog           Json?
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  module Module @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@index([moduleId, createdAt])
+}
