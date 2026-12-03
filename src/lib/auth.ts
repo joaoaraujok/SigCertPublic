@@ -18,6 +18,10 @@ export interface AuthenticatedAdmin {
   role: AdminRole;
 }
 
+// Hash bcrypt cost 12 válido usado apenas para equalização de tempo quando usuário não existe
+export const DUMMY_BCRYPT_HASH =
+  "$2b$12$JBGuVt9Dl4yOsOM47kf.MuQV7Qta9QPtsiuewUuZhNB8wAqLaL1km";
+
 export async function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, 12);
 }
@@ -37,7 +41,8 @@ export async function getAdminSession(): Promise<AdminSessionPayload | null> {
 }
 
 /**
- * Busca a sessão e confirma no banco se o usuário ainda existe e qual é sua role atual.
+ * Busca a sessão e confirma no banco se o usuário existe, qual é sua role atual
+ * e se a versão do token (tv) não foi revogada.
  */
 export async function getCurrentAdminFromDb(): Promise<AuthenticatedAdmin | null> {
   const session = await getAdminSession();
@@ -45,16 +50,35 @@ export async function getCurrentAdminFromDb(): Promise<AuthenticatedAdmin | null
 
   const user = await prisma.adminUser.findUnique({
     where: { id: session.sub },
-    select: { id: true, name: true, email: true, role: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      tokenVersion: true,
+    },
   });
 
-  if (!user) return null;
+  if (!user || user.tokenVersion !== session.tv) {
+    return null;
+  }
+
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     role: user.role,
   };
+}
+
+/**
+ * Incrementa tokenVersion no banco, invalidando imediatamente todos os JWTs anteriores desse administrador.
+ */
+export async function invalidateAdminSessions(adminId: string): Promise<void> {
+  await prisma.adminUser.updateMany({
+    where: { id: adminId },
+    data: { tokenVersion: { increment: 1 } },
+  });
 }
 
 export async function requireAdminApi(): Promise<

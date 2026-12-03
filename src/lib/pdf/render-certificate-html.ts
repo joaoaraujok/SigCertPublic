@@ -1,5 +1,7 @@
 import QRCode from "qrcode";
 import { getFontCssFamily } from "@/lib/fonts-catalog";
+import { isSafeVirtualAssetUrl } from "@/lib/pdf/playwright-pool";
+import { isSafeImageDataUri, sanitizeHexColor } from "@/lib/security";
 import { groupSyllabusItems, type SyllabusItemInput } from "@/lib/syllabus";
 import {
   interpolateCertificationText,
@@ -15,11 +17,25 @@ export interface CertificateRenderInput {
   participantCpfFormatted: string;
   validationCode: string;
   validationUrl: string;
-  frontImageDataUri: string | null;
-  backImageDataUri: string | null;
+  frontImageSrc?: string | null;
+  backImageSrc?: string | null;
+  frontImageDataUri?: string | null;
+  backImageDataUri?: string | null;
   layoutConfig: LayoutConfig;
   syllabusItems: SyllabusItemInput[];
   fontFaceCss: string;
+}
+
+function resolveSafeCertificateImageSrc(
+  src?: string | null,
+  dataUri?: string | null,
+): string | null {
+  const candidate = src ?? dataUri;
+  if (!candidate) return null;
+  if (isSafeVirtualAssetUrl(candidate) || isSafeImageDataUri(candidate)) {
+    return candidate;
+  }
+  return null;
 }
 
 function escapeHtml(text: string): string {
@@ -47,9 +63,10 @@ function textStyle(box: TextBoxConfig): string {
       : box.align === "right"
         ? "flex-end"
         : "center";
+  const safeColor = sanitizeHexColor(box.color, "#111827");
   return [
     `font-family:${getFontCssFamily(box.fontFamily)}`,
-    `color:${box.color}`,
+    `color:${safeColor}`,
     `text-align:${box.align}`,
     `font-weight:${box.bold ? "700" : "400"}`,
     `text-transform:${box.uppercase ? "uppercase" : "none"}`,
@@ -113,12 +130,21 @@ export async function renderCertificateHtml(
   const totalHoursDisplay =
     grouped.totalHours > 0 ? grouped.totalHours : input.workloadHours;
 
-  const frontBgHtml = input.frontImageDataUri
-    ? `<img src="${input.frontImageDataUri}" class="bg-image" alt="Frente do certificado" />`
+  const resolvedFrontSrc = resolveSafeCertificateImageSrc(
+    input.frontImageSrc,
+    input.frontImageDataUri,
+  );
+  const resolvedBackSrc = resolveSafeCertificateImageSrc(
+    input.backImageSrc,
+    input.backImageDataUri,
+  );
+
+  const frontBgHtml = resolvedFrontSrc
+    ? `<img src="${resolvedFrontSrc}" class="bg-image" alt="Frente do certificado" />`
     : `<div class="bg-placeholder">Frente — Imagem base não configurada</div>`;
 
-  const backBgHtml = input.backImageDataUri
-    ? `<img src="${input.backImageDataUri}" class="bg-image" alt="Verso do certificado" />`
+  const backBgHtml = resolvedBackSrc
+    ? `<img src="${resolvedBackSrc}" class="bg-image" alt="Verso do certificado" />`
     : `<div class="bg-placeholder">Verso — Imagem base não configurada</div>`;
 
   const headerRowHeightCss =
@@ -127,6 +153,14 @@ export async function renderCertificateHtml(
     tbl.bodyRowHeight > 0 ? `height:${tbl.bodyRowHeight}px;` : "";
   const footerRowHeightCss =
     tbl.footerRowHeight > 0 ? `height:${tbl.footerRowHeight}px;` : "";
+
+  const borderColor = sanitizeHexColor(tbl.borderColor, "#111827");
+  const headerBgColor = sanitizeHexColor(tbl.headerBgColor, "#1B4F9C");
+  const headerTextColor = sanitizeHexColor(tbl.headerTextColor, "#FFFFFF");
+  const textColor = sanitizeHexColor(tbl.textColor, "#111827");
+  const bodyBgColor = sanitizeHexColor(tbl.bodyBgColor, "#FFFFFF");
+  const footerBgColor = sanitizeHexColor(tbl.footerBgColor, "#F1F5F9");
+  const footerTextColor = sanitizeHexColor(tbl.footerTextColor, "#111827");
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -217,12 +251,12 @@ export async function renderCertificateHtml(
       width: 100%;
       border-collapse: collapse;
       table-layout: fixed;
-      background: ${tbl.bodyBgColor};
+      background: ${bodyBgColor};
     }
 
     table.syllabus-table th,
     table.syllabus-table td {
-      border: ${tbl.borderWidth}px solid ${tbl.borderColor};
+      border: ${tbl.borderWidth}px solid ${borderColor};
       padding: ${tbl.cellPaddingY}px ${tbl.cellPaddingX}px;
       vertical-align: middle;
       line-height: 1.25;
@@ -234,8 +268,8 @@ export async function renderCertificateHtml(
     }
 
     table.syllabus-table thead th {
-      background: ${tbl.headerBgColor};
-      color: ${tbl.headerTextColor};
+      background: ${headerBgColor};
+      color: ${headerTextColor};
       font-family: ${getFontCssFamily(tbl.headerFontFamily)};
       font-size: ${tbl.headerFontSize}pt;
       font-weight: ${tbl.headerBold ? "700" : "400"};
@@ -246,8 +280,8 @@ export async function renderCertificateHtml(
 
     table.syllabus-table tbody {
       font-family: ${getFontCssFamily(tbl.bodyFontFamily)};
-      color: ${tbl.textColor};
-      background: ${tbl.bodyBgColor};
+      color: ${textColor};
+      background: ${bodyBgColor};
     }
 
     table.syllabus-table tbody tr {
@@ -255,7 +289,7 @@ export async function renderCertificateHtml(
     }
 
     table.syllabus-table tbody td {
-      color: ${tbl.textColor};
+      color: ${textColor};
     }
 
     table.syllabus-table td.col-type {
@@ -286,8 +320,8 @@ export async function renderCertificateHtml(
       font-size: ${tbl.footerFontSize}pt;
       font-weight: ${tbl.footerBold ? "700" : "400"};
       text-transform: ${tbl.footerUppercase ? "uppercase" : "none"};
-      background: ${tbl.footerBgColor};
-      color: ${tbl.footerTextColor};
+      background: ${footerBgColor};
+      color: ${footerTextColor};
     }
 
     .validation-box {

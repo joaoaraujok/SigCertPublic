@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireSuperAdminApi } from "@/lib/auth";
 import { getDetailedReportData, type ReportPeriodKey } from "@/lib/report-data";
+import { isValidUuid } from "@/lib/utils";
 
 export async function GET(request: NextRequest) {
   try {
@@ -12,8 +13,14 @@ export async function GET(request: NextRequest) {
       .toLowerCase();
     const period: ReportPeriodKey =
       rawPeriod === "week" || rawPeriod === "month" ? rawPeriod : "all";
-    const moduleId =
-      (request.nextUrl.searchParams.get("moduleId") || "").trim() || null;
+    const rawModuleId = (request.nextUrl.searchParams.get("moduleId") || "").trim();
+    if (rawModuleId && !isValidUuid(rawModuleId)) {
+      return NextResponse.json(
+        { error: "Identificador de módulo inválido." },
+        { status: 400 },
+      );
+    }
+    const moduleId = rawModuleId || null;
 
     const report = await getDetailedReportData(period, moduleId);
     return NextResponse.json(report);

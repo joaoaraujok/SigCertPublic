@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdminApi } from "@/lib/auth";
+import { deleteStorageKeysBestEffort } from "@/lib/cleanup";
 import { prisma } from "@/lib/prisma";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { detectImageTypeFromMagicBytes } from "@/lib/security";
 import { getAssetProxyUrl, uploadFile } from "@/lib/storage";
 import { DEFAULT_LAYOUT_CONFIG } from "@/lib/template-layout";
@@ -15,6 +17,14 @@ export async function POST(
   try {
     const auth = await requireAdminApi();
     if (auth.errorResponse) return auth.errorResponse;
+
+    const rl = consumeRateLimit(`template-upload:${auth.admin.id}`, 20, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Muitos uploads em sequência. Aguarde instantes." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
+      );
+    }
 
     const { id: moduleId } = await context.params;
     if (!isValidUuid(moduleId)) {
@@ -92,6 +102,12 @@ export async function POST(
         layoutConfig: existing?.layoutConfig ?? DEFAULT_LAYOUT_CONFIG,
       },
     });
+
+    const replacedKey =
+      side === "front" ? existing?.frontImageKey : existing?.backImageKey;
+    if (replacedKey && replacedKey !== storageKey) {
+      await deleteStorageKeysBestEffort([replacedKey]);
+    }
 
     return NextResponse.json({
       side,

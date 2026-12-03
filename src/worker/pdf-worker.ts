@@ -1,10 +1,14 @@
 import { Worker, type Job } from "bullmq";
-import { generateSingleCertificate } from "@/lib/batch-generator";
+import {
+  BatchCancelledError,
+  generateSingleCertificate,
+} from "@/lib/batch-generator";
 import { playwrightPool } from "@/lib/pdf/playwright-pool";
 import { prisma } from "@/lib/prisma";
 import {
   finalizeBatchIfDone,
   getRedisConnection,
+  isBatchCancelled,
   PDF_QUEUE_NAME,
   type PdfJobPayload,
 } from "@/lib/queue";
@@ -14,23 +18,37 @@ const worker = new Worker<PdfJobPayload>(
   async (job: Job<PdfJobPayload>) => {
     const { batchId, enrollmentId, regenerateExisting } = job.data;
 
+    if (await isBatchCancelled(batchId)) {
+      return;
+    }
+
     try {
-      await generateSingleCertificate(enrollmentId, { regenerateExisting });
-      await prisma.generationBatch.update({
-        where: { id: batchId },
+      await generateSingleCertificate(enrollmentId, {
+        regenerateExisting,
+        batchId,
+        shouldAbort: () => isBatchCancelled(batchId),
+      });
+      await prisma.generationBatch.updateMany({
+        where: { id: batchId, status: { in: ["PENDING", "PROCESSING"] } },
         data: { processedCount: { increment: 1 } },
       });
     } catch (err) {
+      if (err instanceof BatchCancelledError) {
+        return;
+      }
       const msg = err instanceof Error ? err.message : "Erro desconhecido";
       const batch = await prisma.generationBatch.findUnique({
         where: { id: batchId },
-        select: { errorLog: true },
+        select: { errorLog: true, status: true },
       });
-      const currentErrors = Array.isArray(batch?.errorLog)
+      if (!batch || batch.status === "CANCELLED") {
+        return;
+      }
+      const currentErrors = Array.isArray(batch.errorLog)
         ? (batch.errorLog as Array<{ enrollmentId?: string; message?: string }>)
         : [];
-      await prisma.generationBatch.update({
-        where: { id: batchId },
+      await prisma.generationBatch.updateMany({
+        where: { id: batchId, status: { in: ["PENDING", "PROCESSING"] } },
         data: {
           failedCount: { increment: 1 },
           errorLog: [...currentErrors.slice(-49), { enrollmentId, message: msg }],

@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdminApi } from "@/lib/auth";
+import { AppUserError } from "@/lib/errors";
 import { prisma } from "@/lib/prisma";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { parseParticipantsSpreadsheet } from "@/lib/spreadsheet";
 import { isValidUuid } from "@/lib/utils";
 
@@ -13,6 +15,14 @@ export async function POST(
   try {
     const auth = await requireAdminApi();
     if (auth.errorResponse) return auth.errorResponse;
+
+    const rl = consumeRateLimit(`import-preview:${auth.admin.id}`, 20, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Muitas validações de planilha em sequência. Aguarde instantes." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
+      );
+    }
 
     const { id: moduleId } = await context.params;
     if (!isValidUuid(moduleId)) {
@@ -100,14 +110,15 @@ export async function POST(
       duplicateRows: parsed.duplicateRows,
     });
   } catch (err) {
+    if (err instanceof AppUserError) {
+      return NextResponse.json(
+        { error: err.message },
+        { status: err.statusCode },
+      );
+    }
     console.error("Erro na pré-validação da planilha:", err);
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Erro ao processar a planilha.",
-      },
+      { error: "Não foi possível ler a planilha enviada. Verifique se o arquivo é válido." },
       { status: 400 },
     );
   }

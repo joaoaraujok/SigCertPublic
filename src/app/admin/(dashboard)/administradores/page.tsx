@@ -186,7 +186,7 @@ export default function ManageAdminsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-[24px] sm:text-[30px] font-bold tracking-tight text-[#202224]">
               Gestão de Administradores
             </h1>
             <Badge variant="warning">
@@ -194,7 +194,7 @@ export default function ManageAdminsPage() {
               Exclusivo Superadmin
             </Badge>
           </div>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-[#606060]">
             Cadastre, promova ou remova administradores. Apenas Superadmins
             acessam o Relatório detalhado, exclusões definitivas, revogação de
             certificados e regeração em massa.
@@ -252,15 +252,15 @@ export default function ManageAdminsPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Senha Inicial (mín. 8 caracteres)
+                Senha Inicial (mín. 10 chars, maiúscula, minúscula, número e símbolo)
               </label>
               <Input
                 type="password"
-                minLength={8}
+                minLength={10}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
+                placeholder="••••••••••"
               />
             </div>
 
@@ -330,11 +330,11 @@ export default function ManageAdminsPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Nova Senha (opcional, mín. 8 caracteres)
+                Nova Senha (opcional, mín. 10 chars fortes)
               </label>
               <Input
                 type="password"
-                minLength={8}
+                minLength={10}
                 value={editPassword}
                 onChange={(e) => setEditPassword(e.target.value)}
                 placeholder="Deixe vazio para manter a atual"
@@ -375,13 +375,13 @@ export default function ManageAdminsPage() {
               return (
                 <div
                   key={u.id}
-                  className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 space-y-2.5"
+                  className="rounded-[12px] border border-[#E8E8E8] bg-[#F5F6FA]/60 p-3.5 space-y-2.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-semibold text-slate-900 break-words">
+                    <p className="font-bold text-[#202224] break-words">
                       {u.name}
                       {isSelf && (
-                        <span className="ml-1.5 text-xs font-normal text-slate-500">
+                        <span className="ml-1.5 text-xs font-normal text-[#606060]">
                           (você)
                         </span>
                       )}
@@ -398,14 +398,14 @@ export default function ManageAdminsPage() {
                     </Badge>
                   </div>
 
-                  <p className="font-mono text-xs text-slate-700 break-all">
+                  <p className="font-mono text-xs text-[#606060] break-all">
                     {u.email}
                   </p>
-                  <p className="text-xs text-slate-500 tabular-nums">
+                  <p className="text-xs text-[#606060] tabular-nums">
                     Cadastrado em {formatDateTimePtBr(u.createdAt)}
                   </p>
 
-                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200/70">
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[#E8E8E8]">
                     <Button
                       variant="outline"
                       size="sm"
@@ -420,7 +420,7 @@ export default function ManageAdminsPage() {
                       size="sm"
                       disabled={isSelf}
                       onClick={() => handleDelete(u)}
-                      className="w-full text-red-600 border-red-200 hover:bg-red-50 disabled:opacity-40"
+                      className="w-full text-[#EF3826] border-[#EF3826]/30 hover:bg-[#EF3826]/10 disabled:opacity-40"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       Excluir
@@ -435,24 +435,26 @@ export default function ManageAdminsPage() {
         <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
-                <th className="py-3 pr-4">Nome</th>
-                <th className="py-3 pr-4">E-mail</th>
-                <th className="py-3 pr-4">Perfil</th>
-                <th className="py-3 pr-4">Cadastrado em</th>
-                <th className="py-3 text-right">Ações</th>
+              <tr className="bg-[#F1F4F9] text-xs font-bold text-[#202224]">
+                <th className="py-3 pl-4 pr-4 rounded-l-[10px]">Nome</th>
+                <th className="py-3 px-4">E-mail</th>
+                <th className="py-3 px-4">Perfil</th>
+                <th className="py-3 px-4">Cadastrado em</th>
+                <th className="py-3 pl-4 pr-4 text-right rounded-r-[10px]">
+                  Ações
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-[#EAEAEA]">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-500">
+                  <td colSpan={5} className="py-8 text-center text-[#606060]">
                     Carregando administradores...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-500">
+                  <td colSpan={5} className="py-8 text-center text-[#606060]">
                     Nenhum administrador encontrado.
                   </td>
                 </tr>
@@ -460,19 +462,19 @@ export default function ManageAdminsPage() {
                 users.map((u) => {
                   const isSelf = u.id === currentAdminId;
                   return (
-                    <tr key={u.id} className="hover:bg-slate-50/70">
-                      <td className="py-3 pr-4 font-medium text-slate-900">
+                    <tr key={u.id} className="hover:bg-[#F5F6FA]/70">
+                      <td className="py-3.5 pl-4 pr-4 font-semibold text-[#202224]">
                         {u.name}
                         {isSelf && (
-                          <span className="ml-2 text-xs text-slate-500">
+                          <span className="ml-2 text-xs text-[#606060]">
                             (você)
                           </span>
                         )}
                       </td>
-                      <td className="py-3 pr-4 font-mono text-xs text-slate-700">
+                      <td className="py-3.5 px-4 font-mono text-xs text-[#606060]">
                         {u.email}
                       </td>
-                      <td className="py-3 pr-4">
+                      <td className="py-3.5 px-4">
                         <Badge
                           variant={
                             u.role === "SUPERADMIN" ? "warning" : "brand"
@@ -488,10 +490,10 @@ export default function ManageAdminsPage() {
                           )}
                         </Badge>
                       </td>
-                      <td className="py-3 pr-4 text-xs text-slate-600 tabular-nums">
+                      <td className="py-3.5 px-4 text-xs text-[#606060] tabular-nums">
                         {formatDateTimePtBr(u.createdAt)}
                       </td>
-                      <td className="py-3 text-right">
+                      <td className="py-3.5 pl-4 pr-4 text-right">
                         <div className="inline-flex items-center gap-1">
                           <Button
                             variant="ghost"
@@ -511,7 +513,7 @@ export default function ManageAdminsPage() {
                                 ? "Não é possível excluir a própria conta"
                                 : "Excluir administrador"
                             }
-                            className="text-red-600 hover:bg-red-50 disabled:opacity-30"
+                            className="text-[#EF3826] hover:bg-[#EF3826]/10 disabled:opacity-30"
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>

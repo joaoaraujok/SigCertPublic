@@ -4,7 +4,7 @@
   "private": true,
   "description": "SigCert - Sistema de Emissão, Gestão e Validação de Certificados",
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --turbopack",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
@@ -72,6 +72,6 @@
     "tailwindcss": "^3.4.17",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
-    "vitest": "^3.1.2"
+    "vitest": "^4.1.12"
   }
 }

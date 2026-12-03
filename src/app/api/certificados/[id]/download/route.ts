@@ -59,7 +59,15 @@ export async function GET(
       );
     }
 
-    const pdfBuffer = await getFileBuffer(cert.pdfStorageKey);
+    let pdfBuffer: Buffer;
+    try {
+      pdfBuffer = await getFileBuffer(cert.pdfStorageKey);
+    } catch {
+      return NextResponse.json(
+        { error: "Arquivo PDF não encontrado no armazenamento." },
+        { status: 404 },
+      );
+    }
 
     await prisma.accessEvent.create({
       data: {
@@ -78,13 +86,14 @@ export async function GET(
         "Content-Disposition": `attachment; filename="${safeFileName}"`,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
+        "X-Robots-Tag": "noindex, nofollow",
       },
     });
   } catch (err) {
     console.error("Erro no download do certificado:", err);
     return NextResponse.json(
-      { error: "Arquivo PDF não encontrado no armazenamento." },
-      { status: 404 },
+      { error: "Erro interno ao processar download do certificado." },
+      { status: 500 },
     );
   }
 }

@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { recordAdminAudit } from "@/lib/audit";
 import { requireAdminApi } from "@/lib/auth";
 import { isValidCpf, normalizeCpf } from "@/lib/cpf";
 import { prisma } from "@/lib/prisma";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { isValidUuid } from "@/lib/utils";
 
 const ConfirmImportSchema = z.object({
@@ -26,6 +28,14 @@ export async function POST(
     const auth = await requireAdminApi();
     if (auth.errorResponse) return auth.errorResponse;
 
+    const rl = consumeRateLimit(`import-confirm:${auth.admin.id}`, 20, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Muitas importações em sequência. Aguarde instantes." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
+      );
+    }
+
     const { id: moduleId } = await context.params;
     if (!isValidUuid(moduleId)) {
       return NextResponse.json(
@@ -45,7 +55,13 @@ export async function POST(
       );
     }
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 },
+      );
+    }
     const parsed = ConfirmImportSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -122,6 +138,20 @@ export async function POST(
         participantId: p.id,
       })),
       skipDuplicates: true,
+    });
+
+    await recordAdminAudit({
+      actorId: auth.admin.id,
+      actorEmail: auth.admin.email,
+      action: "PARTICIPANTS_IMPORTED",
+      targetType: "Module",
+      targetId: moduleId,
+      headers: request.headers,
+      metadata: {
+        importedTotal: uniqueList.length,
+        createdParticipants: toCreate.length,
+        createdEnrollments: enrollResult.count,
+      },
     });
 
     return NextResponse.json({

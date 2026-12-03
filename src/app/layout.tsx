@@ -1,10 +1,11 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { JetBrains_Mono, Nunito_Sans } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
+const nunitoSans = Nunito_Sans({
   subsets: ["latin"],
-  variable: "--font-inter",
+  weight: ["400", "600", "700", "800"],
+  variable: "--font-nunito-sans",
   display: "swap",
 });
 
@@ -32,8 +33,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pt-BR" className={`${inter.variable} ${jetbrainsMono.variable}`}>
-      <body className="font-sans antialiased bg-slate-50 text-slate-900 overflow-x-clip">
+    <html
+      lang="pt-BR"
+      className={`${nunitoSans.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="font-sans antialiased bg-[#F5F6FA] text-[#202224] overflow-x-clip">
         {children}
       </body>
     </html>

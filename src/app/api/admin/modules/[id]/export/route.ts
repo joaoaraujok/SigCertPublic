@@ -1,16 +1,30 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { recordAdminAudit } from "@/lib/audit";
 import { requireAdminApi } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { consumeRateLimit } from "@/lib/rate-limit";
+import { isValidHttpUrl } from "@/lib/security";
 import { exportModuleSpreadsheet } from "@/lib/spreadsheet";
 import { isValidUuid } from "@/lib/utils";
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
     const auth = await requireAdminApi();
     if (auth.errorResponse) return auth.errorResponse;
+
+    const rl = consumeRateLimit(`module-export:${auth.admin.id}`, 15, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Muitas exportações em sequência. Aguarde instantes." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rl.retryAfterSeconds) },
+        },
+      );
+    }
 
     const { id: moduleId } = await context.params;
     if (!isValidUuid(moduleId)) {
@@ -39,10 +53,11 @@ export async function GET(
       );
     }
 
-    const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(
+    const rawAppUrl = (process.env.APP_URL || "http://localhost:3000").replace(
       /\/+$/,
       "",
     );
+    const appUrl = isValidHttpUrl(rawAppUrl) ? rawAppUrl : "http://localhost:3000";
 
     const rows = mod.enrollments.map((enr) => {
       const cert = enr.certificate;
@@ -69,12 +84,25 @@ export async function GET(
     const buffer = await exportModuleSpreadsheet(mod.name, rows);
     const filename = `sigcert-${mod.code.toLowerCase()}.xlsx`;
 
+    await recordAdminAudit({
+      actorId: auth.admin.id,
+      actorEmail: auth.admin.email,
+      action: "MODULE_SPREADSHEET_EXPORTED",
+      targetType: "Module",
+      targetId: mod.id,
+      headers: request.headers,
+      metadata: { rowCount: rows.length, moduleCode: mod.code },
+    });
+
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         "Content-Type":
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Robots-Tag": "noindex, nofollow",
       },
     });
   } catch (err) {

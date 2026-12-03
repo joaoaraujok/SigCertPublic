@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { requireAdminApi } from "@/lib/auth";
 import { getFileBuffer } from "@/lib/storage";
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -8,20 +9,39 @@ const MIME_BY_EXT: Record<string, string> = {
   webp: "image/webp",
 };
 
+const STRICT_TEMPLATE_KEY_REGEX =
+  /^templates\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/[a-zA-Z0-9._-]+\.(png|jpg|jpeg|webp)$/i;
+
 export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ key: string[] }> },
 ) {
   try {
-    const { key } = await context.params;
-    const joinedKey = key.map((s) => decodeURIComponent(s)).join("/");
+    const auth = await requireAdminApi();
+    if (auth.errorResponse) return auth.errorResponse;
 
-    // Somente ativos visuais de templates com extensão de imagem permitida são expostos
-    if (
-      !joinedKey.startsWith("templates/") ||
-      joinedKey.includes("..") ||
-      joinedKey.includes("\\")
-    ) {
+    const { key } = await context.params;
+    const decodedSegments: string[] = [];
+    for (const seg of key) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(seg);
+      } catch {
+        return NextResponse.json({ error: "Chave inválida." }, { status: 400 });
+      }
+      if (
+        !decoded ||
+        decoded.includes("..") ||
+        decoded.includes("\\") ||
+        decoded.includes("/")
+      ) {
+        return NextResponse.json({ error: "Acesso negado." }, { status: 403 });
+      }
+      decodedSegments.push(decoded);
+    }
+
+    const joinedKey = decodedSegments.join("/");
+    if (!STRICT_TEMPLATE_KEY_REGEX.test(joinedKey)) {
       return NextResponse.json({ error: "Acesso negado." }, { status: 403 });
     }
 
@@ -39,7 +59,7 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": contentType,
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": "private, max-age=300",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'",
       },

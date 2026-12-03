@@ -1,17 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { recordAdminAudit } from "@/lib/audit";
 import { requireAdminApi, requireSuperAdminApi } from "@/lib/auth";
+import { deleteStorageKeysBestEffort } from "@/lib/cleanup";
 import { formatCpf, isValidCpf, normalizeCpf } from "@/lib/cpf";
 import { prisma } from "@/lib/prisma";
 import { isValidUuid } from "@/lib/utils";
 
 const UpdateParticipantSchema = z.object({
-  fullName: z.string().trim().min(3, "Informe o nome completo"),
-  cpf: z.string().min(1, "Informe o CPF"),
+  fullName: z.string().trim().min(3, "Informe o nome completo").max(200),
+  cpf: z.string().min(1, "Informe o CPF").max(20),
   email: z
     .string()
     .trim()
     .email("E-mail inválido")
+    .max(255)
     .nullable()
     .optional()
     .or(z.literal("")),
@@ -32,7 +35,13 @@ export async function PUT(
         { status: 400 },
       );
     }
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 },
+      );
+    }
     const parsed = UpdateParticipantSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -85,7 +94,7 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
@@ -99,8 +108,44 @@ export async function DELETE(
         { status: 400 },
       );
     }
+
+    const existing = await prisma.participant.findUnique({
+      where: { id },
+      select: { id: true, fullName: true },
+    });
+    if (!existing) {
+      return NextResponse.json(
+        { error: "Participante não encontrado." },
+        { status: 404 },
+      );
+    }
+
+    const certs = await prisma.certificate.findMany({
+      where: { enrollment: { participantId: id } },
+      select: { pdfStorageKey: true },
+    });
+    const certKeys = certs.map((c) => c.pdfStorageKey);
+
     await prisma.participant.delete({ where: { id } });
-    return NextResponse.json({ ok: true });
+    await deleteStorageKeysBestEffort(certKeys);
+
+    await recordAdminAudit({
+      actorId: guard.admin.id,
+      actorEmail: guard.admin.email,
+      action: "PARTICIPANT_DELETED",
+      targetType: "Participant",
+      targetId: id,
+      headers: request.headers,
+      metadata: {
+        participantName: existing.fullName,
+        deletedCertificates: certKeys.length,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      deletedCertificates: certKeys.length,
+    });
   } catch (err) {
     console.error("Erro ao excluir participante:", err);
     return NextResponse.json(

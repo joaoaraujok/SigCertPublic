@@ -1,19 +1,29 @@
+import { AppUserError } from "@/lib/errors";
 import {
   preparePdfResources,
   renderCertificatePdf,
   type PreparedPdfResources,
 } from "@/lib/pdf/generate-pdf";
 import { prisma } from "@/lib/prisma";
-import { uploadFile } from "@/lib/storage";
+import { deleteFile, uploadFile } from "@/lib/storage";
 import type { SyllabusItemInput } from "@/lib/syllabus";
 import {
   generateUniqueValidationCode,
   validationCodeToStorageSafe,
 } from "@/lib/validation-code";
 
+export class BatchCancelledError extends Error {
+  constructor(message = "Geração cancelada.") {
+    super(message);
+    this.name = "BatchCancelledError";
+  }
+}
+
 export interface GenerateCertificateOptions {
   regenerateExisting?: boolean;
   preloadedModule?: PreloadedModuleBatchContext;
+  batchId?: string;
+  shouldAbort?: () => Promise<boolean> | boolean;
 }
 
 export interface PreloadedModuleBatchContext {
@@ -39,12 +49,13 @@ export async function loadModuleBatchContext(
   });
 
   if (!mod) {
-    throw new Error(`Módulo não encontrado: ${moduleId}`);
+    throw new AppUserError("Módulo não encontrado.", 404);
   }
 
   if (!mod.template) {
-    throw new Error(
+    throw new AppUserError(
       `O módulo "${mod.name}" não possui layout de certificado configurado.`,
+      400,
     );
   }
 
@@ -66,10 +77,118 @@ export async function loadModuleBatchContext(
   };
 }
 
+interface CertificateRenderSource {
+  enrollmentId: string;
+  moduleId: string;
+  courseName: string;
+  periodLabel: string;
+  workloadHours: number;
+  validationPrefix: string;
+  validationYear: number;
+  participantName: string;
+  participantCpf: string;
+  existingCertificate: { id: string; validationCode: string } | null;
+  syllabusItems: SyllabusItemInput[];
+  preloadedResources?: PreparedPdfResources;
+  frontImageKey?: string;
+  backImageKey?: string;
+  layoutConfig?: unknown;
+}
+
+async function checkAbort(
+  shouldAbort?: () => Promise<boolean> | boolean,
+): Promise<void> {
+  if (shouldAbort && (await shouldAbort())) {
+    throw new BatchCancelledError();
+  }
+}
+
+async function renderAndSaveCertificate(
+  source: CertificateRenderSource,
+  options: GenerateCertificateOptions,
+): Promise<{ certificateId: string; validationCode: string }> {
+  if (source.existingCertificate && !options.regenerateExisting) {
+    return {
+      certificateId: source.existingCertificate.id,
+      validationCode: source.existingCertificate.validationCode,
+    };
+  }
+
+  await checkAbort(options.shouldAbort);
+
+  const validationCode = source.existingCertificate
+    ? source.existingCertificate.validationCode
+    : await generateUniqueValidationCode(
+      source.validationPrefix,
+      source.validationYear,
+      async (candidate) => {
+        const found = await prisma.certificate.findUnique({
+          where: { validationCode: candidate },
+          select: { id: true },
+        });
+        return Boolean(found);
+      },
+    );
+
+  const pdfBuffer = await renderCertificatePdf({
+    courseName: source.courseName,
+    periodLabel: source.periodLabel,
+    workloadHours: source.workloadHours,
+    participantName: source.participantName,
+    participantCpf: source.participantCpf,
+    validationCode,
+    syllabusItems: source.syllabusItems,
+    preloadedResources: source.preloadedResources,
+    frontImageKey: source.frontImageKey,
+    backImageKey: source.backImageKey,
+    layoutConfig: source.layoutConfig,
+  });
+
+  await checkAbort(options.shouldAbort);
+
+  const safeCode = validationCodeToStorageSafe(validationCode);
+  const pdfStorageKey = `certificates/${source.moduleId}/${safeCode}.pdf`;
+  await uploadFile(pdfStorageKey, pdfBuffer, "application/pdf");
+
+  const hadExistingCertificate = Boolean(source.existingCertificate);
+
+  const saved = await prisma.certificate.upsert({
+    where: { enrollmentId: source.enrollmentId },
+    update: {
+      pdfStorageKey,
+      generatedAt: new Date(),
+      ...(options.batchId ? { batchId: options.batchId } : {}),
+    },
+    create: {
+      enrollmentId: source.enrollmentId,
+      batchId: options.batchId ?? null,
+      validationCode,
+      pdfStorageKey,
+      status: "VALID",
+    },
+  });
+
+  // Verifica uma última vez caso o cancelamento tenha ocorrido durante upload/upsert
+  if (options.shouldAbort && (await options.shouldAbort())) {
+    if (!hadExistingCertificate) {
+      await prisma.certificate.deleteMany({ where: { id: saved.id } });
+      await deleteFile(pdfStorageKey).catch(() => { });
+    }
+    throw new BatchCancelledError();
+  }
+
+  return {
+    certificateId: saved.id,
+    validationCode: saved.validationCode,
+  };
+}
+
 export async function generateSingleCertificate(
   enrollmentId: string,
   options: GenerateCertificateOptions = {},
 ): Promise<{ certificateId: string; validationCode: string }> {
+  await checkAbort(options.shouldAbort);
+
   if (options.preloadedModule) {
     const ctx = options.preloadedModule;
     const enrollment = await prisma.enrollment.findUnique({
@@ -84,60 +203,23 @@ export async function generateSingleCertificate(
       throw new Error(`Matrícula não encontrada: ${enrollmentId}`);
     }
 
-    if (enrollment.certificate && !options.regenerateExisting) {
-      return {
-        certificateId: enrollment.certificate.id,
-        validationCode: enrollment.certificate.validationCode,
-      };
-    }
-
-    const validationCode = enrollment.certificate
-      ? enrollment.certificate.validationCode
-      : await generateUniqueValidationCode(
-          ctx.validationPrefix,
-          ctx.validationYear,
-          async (candidate) => {
-            const found = await prisma.certificate.findUnique({
-              where: { validationCode: candidate },
-              select: { id: true },
-            });
-            return Boolean(found);
-          },
-        );
-
-    const pdfBuffer = await renderCertificatePdf({
-      courseName: ctx.courseName,
-      periodLabel: ctx.periodLabel,
-      workloadHours: ctx.workloadHours,
-      participantName: enrollment.participant.fullName,
-      participantCpf: enrollment.participant.cpf,
-      validationCode,
-      syllabusItems: ctx.syllabusItems,
-      preloadedResources: ctx.resources,
-    });
-
-    const safeCode = validationCodeToStorageSafe(validationCode);
-    const pdfStorageKey = `certificates/${ctx.moduleId}/${safeCode}.pdf`;
-    await uploadFile(pdfStorageKey, pdfBuffer, "application/pdf");
-
-    const saved = await prisma.certificate.upsert({
-      where: { enrollmentId: enrollment.id },
-      update: {
-        pdfStorageKey,
-        generatedAt: new Date(),
-      },
-      create: {
+    return renderAndSaveCertificate(
+      {
         enrollmentId: enrollment.id,
-        validationCode,
-        pdfStorageKey,
-        status: "VALID",
+        moduleId: ctx.moduleId,
+        courseName: ctx.courseName,
+        periodLabel: ctx.periodLabel,
+        workloadHours: ctx.workloadHours,
+        validationPrefix: ctx.validationPrefix,
+        validationYear: ctx.validationYear,
+        participantName: enrollment.participant.fullName,
+        participantCpf: enrollment.participant.cpf,
+        existingCertificate: enrollment.certificate,
+        syllabusItems: ctx.syllabusItems,
+        preloadedResources: ctx.resources,
       },
-    });
-
-    return {
-      certificateId: saved.id,
-      validationCode: saved.validationCode,
-    };
+      options,
+    );
   }
 
   const enrollment = await prisma.enrollment.findUnique({
@@ -161,65 +243,29 @@ export async function generateSingleCertificate(
   const { module: mod, participant, certificate: existingCert } = enrollment;
 
   if (!mod.template) {
-    throw new Error(
+    throw new AppUserError(
       `O módulo "${mod.name}" não possui layout de certificado configurado.`,
+      400,
     );
   }
 
-  if (existingCert && !options.regenerateExisting) {
-    return {
-      certificateId: existingCert.id,
-      validationCode: existingCert.validationCode,
-    };
-  }
-
-  const validationCode = existingCert
-    ? existingCert.validationCode
-    : await generateUniqueValidationCode(
-        mod.validationPrefix,
-        mod.validationYear,
-        async (candidate) => {
-          const found = await prisma.certificate.findUnique({
-            where: { validationCode: candidate },
-            select: { id: true },
-          });
-          return Boolean(found);
-        },
-      );
-
-  const pdfBuffer = await renderCertificatePdf({
-    courseName: mod.name,
-    periodLabel: mod.periodLabel,
-    workloadHours: mod.workloadHours,
-    participantName: participant.fullName,
-    participantCpf: participant.cpf,
-    validationCode,
-    frontImageKey: mod.template.frontImageKey,
-    backImageKey: mod.template.backImageKey,
-    layoutConfig: mod.template.layoutConfig,
-    syllabusItems: mod.syllabusItems,
-  });
-
-  const safeCode = validationCodeToStorageSafe(validationCode);
-  const pdfStorageKey = `certificates/${mod.id}/${safeCode}.pdf`;
-  await uploadFile(pdfStorageKey, pdfBuffer, "application/pdf");
-
-  const saved = await prisma.certificate.upsert({
-    where: { enrollmentId: enrollment.id },
-    update: {
-      pdfStorageKey,
-      generatedAt: new Date(),
-    },
-    create: {
+  return renderAndSaveCertificate(
+    {
       enrollmentId: enrollment.id,
-      validationCode,
-      pdfStorageKey,
-      status: "VALID",
+      moduleId: mod.id,
+      courseName: mod.name,
+      periodLabel: mod.periodLabel,
+      workloadHours: mod.workloadHours,
+      validationPrefix: mod.validationPrefix,
+      validationYear: mod.validationYear,
+      participantName: participant.fullName,
+      participantCpf: participant.cpf,
+      existingCertificate: existingCert,
+      syllabusItems: mod.syllabusItems,
+      frontImageKey: mod.template.frontImageKey,
+      backImageKey: mod.template.backImageKey,
+      layoutConfig: mod.template.layoutConfig,
     },
-  });
-
-  return {
-    certificateId: saved.id,
-    validationCode: saved.validationCode,
-  };
+    options,
+  );
 }

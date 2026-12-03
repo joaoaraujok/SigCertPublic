@@ -1,7 +1,13 @@
+import { createHash } from "crypto";
 import { formatCpf } from "@/lib/cpf";
 import { getEmbeddedFontFaceCss } from "@/lib/pdf/fonts";
-import { playwrightPool } from "@/lib/pdf/playwright-pool";
+import {
+  buildVirtualAssetUrl,
+  playwrightPool,
+  type VirtualImageAsset,
+} from "@/lib/pdf/playwright-pool";
 import { renderCertificateHtml } from "@/lib/pdf/render-certificate-html";
+import { detectImageTypeFromMagicBytes } from "@/lib/security";
 import { getFileBuffer } from "@/lib/storage";
 import type { SyllabusItemInput } from "@/lib/syllabus";
 import {
@@ -11,7 +17,7 @@ import {
 } from "@/lib/template-layout";
 
 const MAX_IMAGE_CACHE_SIZE = 20;
-const imageDataUriCache = new Map<string, string>();
+const imageAssetCache = new Map<string, VirtualImageAsset>();
 
 function detectImageMime(key: string): string {
   const ext = key.split(".").pop()?.toLowerCase() ?? "";
@@ -20,30 +26,31 @@ function detectImageMime(key: string): string {
   return "image/png";
 }
 
-export async function storageKeyToDataUri(
+export async function storageKeyToAsset(
   key: string | null | undefined,
-): Promise<string | null> {
+): Promise<VirtualImageAsset | null> {
   if (!key) return null;
 
-  const cached = imageDataUriCache.get(key);
+  const cached = imageAssetCache.get(key);
   if (cached) {
     // Atualiza ordem LRU
-    imageDataUriCache.delete(key);
-    imageDataUriCache.set(key, cached);
+    imageAssetCache.delete(key);
+    imageAssetCache.set(key, cached);
     return cached;
   }
 
   try {
     const buffer = await getFileBuffer(key);
-    const mime = detectImageMime(key);
-    const uri = `data:${mime};base64,${buffer.toString("base64")}`;
+    const mime = detectImageTypeFromMagicBytes(buffer)?.mime ?? detectImageMime(key);
+    const hash = createHash("sha256").update(buffer).digest("hex").slice(0, 24);
+    const asset: VirtualImageAsset = { buffer, mime, hash };
 
-    if (imageDataUriCache.size >= MAX_IMAGE_CACHE_SIZE) {
-      const oldest = imageDataUriCache.keys().next().value;
-      if (oldest) imageDataUriCache.delete(oldest);
+    if (imageAssetCache.size >= MAX_IMAGE_CACHE_SIZE) {
+      const oldest = imageAssetCache.keys().next().value;
+      if (oldest) imageAssetCache.delete(oldest);
     }
-    imageDataUriCache.set(key, uri);
-    return uri;
+    imageAssetCache.set(key, asset);
+    return asset;
   } catch {
     return null;
   }
@@ -52,8 +59,8 @@ export async function storageKeyToDataUri(
 export interface PreparedPdfResources {
   layoutConfig: LayoutConfig;
   fontFaceCss: string;
-  frontImageDataUri: string | null;
-  backImageDataUri: string | null;
+  frontImageAsset: VirtualImageAsset | null;
+  backImageAsset: VirtualImageAsset | null;
 }
 
 export async function preparePdfResources(params: {
@@ -77,17 +84,17 @@ export async function preparePdfResources(params: {
     "Inter",
   ];
 
-  const [fontFaceCss, frontImageDataUri, backImageDataUri] = await Promise.all([
+  const [fontFaceCss, frontImageAsset, backImageAsset] = await Promise.all([
     getEmbeddedFontFaceCss(usedFamilies),
-    storageKeyToDataUri(params.frontImageKey),
-    storageKeyToDataUri(params.backImageKey),
+    storageKeyToAsset(params.frontImageKey),
+    storageKeyToAsset(params.backImageKey),
   ]);
 
   return {
     layoutConfig,
     fontFaceCss,
-    frontImageDataUri,
-    backImageDataUri,
+    frontImageAsset,
+    backImageAsset,
   };
 }
 
@@ -122,6 +129,21 @@ export async function renderCertificatePdf(
   );
   const validationUrl = `${appUrl}/validar?codigo=${encodeURIComponent(params.validationCode)}`;
 
+  const virtualAssets: Record<string, VirtualImageAsset> = {};
+  const frontUrl = resources.frontImageAsset
+    ? buildVirtualAssetUrl("front", resources.frontImageAsset.hash)
+    : null;
+  const backUrl = resources.backImageAsset
+    ? buildVirtualAssetUrl("back", resources.backImageAsset.hash)
+    : null;
+
+  if (frontUrl && resources.frontImageAsset) {
+    virtualAssets[frontUrl] = resources.frontImageAsset;
+  }
+  if (backUrl && resources.backImageAsset) {
+    virtualAssets[backUrl] = resources.backImageAsset;
+  }
+
   const html = await renderCertificateHtml({
     courseName: params.courseName,
     periodLabel: params.periodLabel,
@@ -130,12 +152,12 @@ export async function renderCertificatePdf(
     participantCpfFormatted: formatCpf(params.participantCpf),
     validationCode: params.validationCode,
     validationUrl,
-    frontImageDataUri: resources.frontImageDataUri,
-    backImageDataUri: resources.backImageDataUri,
+    frontImageSrc: frontUrl,
+    backImageSrc: backUrl,
     layoutConfig: resources.layoutConfig,
     syllabusItems: params.syllabusItems,
     fontFaceCss: resources.fontFaceCss,
   });
 
-  return playwrightPool.renderHtmlToPdf(html);
+  return playwrightPool.renderHtmlToPdf(html, virtualAssets);
 }

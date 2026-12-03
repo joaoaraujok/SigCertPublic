@@ -1,29 +1,32 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { recordAdminAudit } from "@/lib/audit";
 import { requireAdminApi, requireSuperAdminApi } from "@/lib/auth";
+import { deleteStorageKeysBestEffort } from "@/lib/cleanup";
 import { formatPeriodLabel, isValidPeriodRange } from "@/lib/period";
 import { prisma } from "@/lib/prisma";
+import { cancelActiveBatchesForScope } from "@/lib/queue";
 import { isValidUuid } from "@/lib/utils";
 import { sanitizeValidationPrefix } from "@/lib/validation-code";
 
 const SyllabusItemSchema = z.object({
-  order: z.number().int().min(1),
-  contentType: z.string().trim().min(1, "Informe o tipo de conteúdo"),
-  contentName: z.string().trim().min(1, "Informe a temática"),
-  hours: z.number().int().min(1, "Carga horária deve ser maior que zero"),
+  order: z.number().int().min(1).max(1000),
+  contentType: z.string().trim().min(1, "Informe o tipo de conteúdo").max(120),
+  contentName: z.string().trim().min(1, "Informe a temática").max(500),
+  hours: z.number().int().min(1, "Carga horária deve ser maior que zero").max(10_000),
 });
 
 const UpdateModuleSchema = z.object({
-  name: z.string().trim().min(2, "Informe o nome do módulo"),
-  periodLabel: z.string().trim().optional().default(""),
+  name: z.string().trim().min(2, "Informe o nome do módulo").max(250),
+  periodLabel: z.string().trim().max(150).optional().default(""),
   startMonth: z.number().int().min(1).max(12).nullable().optional(),
   startYear: z.number().int().min(1990).max(2100).nullable().optional(),
   endMonth: z.number().int().min(1).max(12).nullable().optional(),
   endYear: z.number().int().min(1990).max(2100).nullable().optional(),
-  workloadHours: z.number().int().min(1, "Informe a carga horária total"),
-  validationPrefix: z.string().trim().min(2).default("ARAPIRACA"),
+  workloadHours: z.number().int().min(1, "Informe a carga horária total").max(50_000),
+  validationPrefix: z.string().trim().min(2).max(40).default("ARAPIRACA"),
   validationYear: z.number().int().min(2000).max(2100).default(2026),
-  syllabusItems: z.array(SyllabusItemSchema),
+  syllabusItems: z.array(SyllabusItemSchema).max(200),
 });
 
 export async function GET(
@@ -82,7 +85,13 @@ export async function PUT(
         { status: 400 },
       );
     }
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 },
+      );
+    }
     const parsed = UpdateModuleSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -183,7 +192,7 @@ export async function PUT(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
@@ -197,8 +206,59 @@ export async function DELETE(
         { status: 400 },
       );
     }
+
+    const existing = await prisma.module.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        template: {
+          select: { frontImageKey: true, backImageKey: true },
+        },
+      },
+    });
+    if (!existing) {
+      return NextResponse.json(
+        { error: "Módulo não encontrado." },
+        { status: 404 },
+      );
+    }
+
+    await cancelActiveBatchesForScope(id);
+
+    const certs = await prisma.certificate.findMany({
+      where: { enrollment: { moduleId: id } },
+      select: { pdfStorageKey: true },
+    });
+    const certKeys = certs.map((c) => c.pdfStorageKey);
+    const storageKeys = [
+      existing.template?.frontImageKey,
+      existing.template?.backImageKey,
+      ...certKeys,
+    ];
+
     await prisma.module.delete({ where: { id } });
-    return NextResponse.json({ ok: true });
+    await deleteStorageKeysBestEffort(storageKeys);
+
+    await recordAdminAudit({
+      actorId: guard.admin.id,
+      actorEmail: guard.admin.email,
+      action: "MODULE_DELETED",
+      targetType: "Module",
+      targetId: id,
+      headers: request.headers,
+      metadata: {
+        moduleCode: existing.code,
+        moduleName: existing.name,
+        deletedCertificates: certKeys.length,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      deletedCertificates: certKeys.length,
+    });
   } catch (err) {
     console.error("Erro ao excluir módulo:", err);
     return NextResponse.json(

@@ -23,7 +23,9 @@ export async function GET(request: NextRequest) {
     const by = (request.nextUrl.searchParams.get("by") || "cpf")
       .trim()
       .toLowerCase();
-    const rawQuery = (request.nextUrl.searchParams.get("q") || "").trim();
+    const rawQuery = (request.nextUrl.searchParams.get("q") || "")
+      .trim()
+      .slice(0, 160);
 
     if (!rawQuery) {
       return NextResponse.json(
@@ -96,11 +98,19 @@ export async function GET(request: NextRequest) {
     });
 
     if (!participant) {
-      return NextResponse.json({
-        found: false,
-        participant: null,
-        certificates: [],
-      });
+      return NextResponse.json(
+        {
+          found: false,
+          participant: null,
+          certificates: [],
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex, nofollow",
+          },
+        },
+      );
     }
 
     const certificates = participant.enrollments
@@ -118,14 +128,22 @@ export async function GET(request: NextRequest) {
         validateUrl: `/validar?codigo=${encodeURIComponent(enr.certificate!.validationCode)}`,
       }));
 
-    return NextResponse.json({
-      found: true,
-      participant: {
-        fullName: participant.fullName,
-        maskedCpf: maskCpf(participant.cpf),
+    return NextResponse.json(
+      {
+        found: true,
+        participant: {
+          fullName: participant.fullName,
+          maskedCpf: maskCpf(participant.cpf),
+        },
+        certificates,
       },
-      certificates,
-    });
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Robots-Tag": "noindex, nofollow",
+        },
+      },
+    );
   } catch (err) {
     console.error("Erro na consulta pública:", err);
     return NextResponse.json(

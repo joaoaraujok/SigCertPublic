@@ -104,18 +104,19 @@ export default function PublicSearchPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-5xl px-4 sm:px-6 min-h-16 py-2.5 flex items-center justify-between gap-2 sm:gap-4">
-          <Link href="/" className="flex items-center gap-2 sm:gap-2.5 text-brand-700 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-700 text-white">
+    <div className="min-h-screen flex flex-col bg-[#F5F6FA]">
+      <header className="border-b border-[#E8E8E8] bg-white">
+        <div className="mx-auto max-w-5xl px-4 sm:px-6 min-h-[70px] py-2.5 flex items-center justify-between gap-2 sm:gap-4">
+          <Link href="/" className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#4880FF] text-white shadow-[0_4px_12px_rgba(72,128,255,0.3)]">
               <Award className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <span className="text-lg font-bold tracking-tight text-slate-900">
-                SigCert
+              <span className="text-[20px] font-extrabold tracking-tight">
+                <span className="text-[#4880FF]">Sig</span>
+                <span className="text-[#202224]">Cert</span>
               </span>
-              <span className="hidden sm:inline-block ml-2 text-xs text-slate-500">
+              <span className="hidden sm:inline-block ml-2 text-xs font-semibold text-[#606060]">
                 Portal de Certificados
               </span>
             </div>
@@ -123,7 +124,7 @@ export default function PublicSearchPage() {
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Link href="/validar" className="shrink-0">
-              <Button variant="secondary" size="sm">
+              <Button variant="primary" size="sm">
                 <ShieldCheck className="h-4 w-4 shrink-0" />
                 <span>
                   <span className="hidden sm:inline">Verificar Autenticidade / </span>
@@ -134,7 +135,7 @@ export default function PublicSearchPage() {
             </Link>
             <Link
               href="/admin"
-              className="py-2 px-1.5 text-xs font-medium text-slate-600 hover:text-brand-700 transition-colors shrink-0"
+              className="py-2 px-1.5 text-xs font-semibold text-[#606060] hover:text-[#4880FF] transition-colors shrink-0"
             >
               <span className="hidden sm:inline">Área Administrativa</span>
               <span className="sm:hidden">Admin</span>
@@ -145,10 +146,10 @@ export default function PublicSearchPage() {
 
       <main className="flex-1 mx-auto w-full max-w-4xl px-4 sm:px-6 py-6 sm:py-12">
         <div className="max-w-2xl mb-6 sm:mb-8">
-          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-[26px] sm:text-4xl font-bold tracking-tight text-[#202224]">
             Consulta de Certificados
           </h1>
-          <p className="mt-2.5 sm:mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">
+          <p className="mt-2.5 sm:mt-3 text-sm sm:text-base text-[#606060] leading-relaxed">
             Informe seu CPF ou e-mail cadastrado para visualizar e baixar em PDF
             os certificados das formações e cursos concluídos.
           </p>
@@ -156,7 +157,7 @@ export default function PublicSearchPage() {
 
         <Card className="p-4 sm:p-8">
           <div
-            className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex rounded-lg bg-slate-100 p-1 mb-5 sm:mb-6"
+            className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex rounded-[10px] bg-[#F1F4F9] p-1 mb-5 sm:mb-6"
             role="tablist"
             aria-label="Forma de consulta"
           >
@@ -165,10 +166,10 @@ export default function PublicSearchPage() {
               role="tab"
               aria-selected={searchBy === "cpf"}
               onClick={() => handleTabChange("cpf")}
-              className={`inline-flex items-center justify-center gap-2 rounded-md px-3 sm:px-4 py-2.5 sm:py-2 text-xs sm:text-sm font-medium transition-colors ${
+              className={`inline-flex items-center justify-center gap-2 rounded-[8px] px-3 sm:px-4 py-2.5 sm:py-2 text-xs sm:text-sm font-bold transition-colors ${
                 searchBy === "cpf"
-                  ? "bg-white text-brand-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-[#4880FF] shadow-sm"
+                  : "text-[#606060] hover:text-[#202224]"
               }`}
             >
               <UserCheck className="h-4 w-4 shrink-0" />
@@ -181,10 +182,10 @@ export default function PublicSearchPage() {
               role="tab"
               aria-selected={searchBy === "email"}
               onClick={() => handleTabChange("email")}
-              className={`inline-flex items-center justify-center gap-2 rounded-md px-3 sm:px-4 py-2.5 sm:py-2 text-xs sm:text-sm font-medium transition-colors ${
+              className={`inline-flex items-center justify-center gap-2 rounded-[8px] px-3 sm:px-4 py-2.5 sm:py-2 text-xs sm:text-sm font-bold transition-colors ${
                 searchBy === "email"
-                  ? "bg-white text-brand-700 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
+                  ? "bg-white text-[#4880FF] shadow-sm"
+                  : "text-[#606060] hover:text-[#202224]"
               }`}
             >
               <Mail className="h-4 w-4 shrink-0" />
@@ -242,18 +243,18 @@ export default function PublicSearchPage() {
 
         {result && result.found && result.participant && (
           <section className="mt-6 sm:mt-8 space-y-5" aria-live="polite">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-xl border border-slate-200 bg-white px-4 sm:px-6 py-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-[14px] border border-[#E8E8E8] bg-white px-4 sm:px-6 py-4 shadow-card">
               <div className="min-w-0">
-                <p className="text-xs font-medium text-slate-500">
+                <p className="text-xs font-semibold text-[#606060]">
                   Titular localizado
                 </p>
-                <h2 className="text-lg sm:text-xl font-bold text-slate-900 break-words">
+                <h2 className="text-lg sm:text-xl font-bold text-[#202224] break-words">
                   {result.participant.fullName}
                 </h2>
               </div>
               <div className="text-left sm:text-right shrink-0">
-                <p className="text-xs text-slate-500">CPF (protegido LGPD)</p>
-                <p className="font-mono text-sm font-semibold text-slate-800">
+                <p className="text-xs text-[#606060]">CPF (protegido LGPD)</p>
+                <p className="font-mono text-sm font-bold text-[#202224]">
                   {result.participant.maskedCpf}
                 </p>
               </div>
@@ -266,7 +267,7 @@ export default function PublicSearchPage() {
               </Alert>
             ) : (
               <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-slate-700">
+                <h3 className="text-sm font-bold text-[#202224]">
                   Cursos / Formações concluídas ({result.certificates.length})
                 </h3>
 
@@ -278,20 +279,20 @@ export default function PublicSearchPage() {
                     <div className="space-y-2 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="brand">{cert.moduleCode}</Badge>
-                        <span className="font-mono text-xs text-slate-500 break-all">
+                        <span className="font-mono text-xs text-[#606060] break-all">
                           Código: {cert.validationCode}
                         </span>
                       </div>
-                      <h4 className="text-base sm:text-lg font-semibold text-slate-900 break-words">
+                      <h4 className="text-base sm:text-lg font-bold text-[#202224] break-words">
                         {cert.moduleName}
                       </h4>
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-slate-600">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-[#606060]">
                         <span className="inline-flex items-center gap-1.5">
-                          <Calendar className="h-4 w-4 text-slate-400 shrink-0" />
+                          <Calendar className="h-4 w-4 text-[#4880FF] shrink-0" />
                           {cert.periodLabel}
                         </span>
                         <span className="inline-flex items-center gap-1.5 tabular-nums">
-                          <Clock className="h-4 w-4 text-slate-400 shrink-0" />
+                          <Clock className="h-4 w-4 text-[#00B69B] shrink-0" />
                           {cert.workloadHours} horas
                         </span>
                       </div>
@@ -306,7 +307,7 @@ export default function PublicSearchPage() {
                       </a>
                       <Link
                         href={cert.validateUrl}
-                        className="inline-flex items-center justify-center sm:justify-end gap-1 py-1.5 text-xs font-medium text-brand-700 hover:underline"
+                        className="inline-flex items-center justify-center sm:justify-end gap-1 py-1.5 text-xs font-bold text-[#4880FF] hover:underline"
                       >
                         <FileCheck2 className="h-3.5 w-3.5" />
                         Ver ficha de autenticidade
@@ -320,15 +321,21 @@ export default function PublicSearchPage() {
         )}
       </main>
 
-      <footer className="border-t border-slate-200 bg-white py-6">
-        <div className="mx-auto max-w-5xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 text-center sm:text-left">
-          <p>
-            SigCert — Sistema de Emissão e Autenticação de Certificados
-            Digitais
-          </p>
+      <footer className="border-t border-[#E8E8E8] bg-white py-6">
+        <div className="mx-auto max-w-5xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#606060] text-center sm:text-left">
+          <div>
+            <p>
+              SigCert — Sistema de Emissão e Autenticação de Certificados
+              Digitais
+            </p>
+            <p className="mt-1 text-[11px] text-[#808489]">
+              LGPD: dados utilizados exclusivamente para emissão, consulta e
+              validação de autenticidade de certificados.
+            </p>
+          </div>
           <Link
             href="/validar"
-            className="inline-flex items-center gap-1.5 py-1 font-medium text-brand-700 hover:underline"
+            className="inline-flex items-center gap-1.5 py-1 font-bold text-[#4880FF] hover:underline"
           >
             <ShieldCheck className="h-4 w-4" />
             Verificar Autenticidade / Validar Código

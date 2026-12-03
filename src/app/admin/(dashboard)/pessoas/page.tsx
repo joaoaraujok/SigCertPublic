@@ -20,7 +20,9 @@ import {
   Input,
   Select,
 } from "@/components/ui/primitives";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useAdminSession } from "@/components/admin/AdminContext";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 interface ModuleSummary {
   id: string;
@@ -86,10 +88,14 @@ export default function AdminParticipantsPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState("");
+  const debouncedSearch = useDebouncedValue(searchQuery, 300);
   const [filterModuleId, setFilterModuleId] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ParticipantRecord | null>(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // Cadastro manual
   const [showManual, setShowManual] = useState(false);
@@ -108,7 +114,7 @@ export default function AdminParticipantsPage() {
   const [previewData, setPreviewData] = useState<PreviewResponse | null>(null);
 
   const loadModules = useCallback(async () => {
-    const res = await fetch("/api/admin/modules");
+    const res = await fetch("/api/admin/modules?compact=1");
     if (res.ok) {
       const json = (await res.json()) as { modules?: ModuleSummary[] };
       const list = json.modules ?? [];
@@ -119,41 +125,51 @@ export default function AdminParticipantsPage() {
     }
   }, [importModuleId]);
 
-  const loadParticipants = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        page: String(page),
-        pageSize: "25",
-      });
-      if (searchQuery.trim()) params.set("q", searchQuery.trim());
-      if (filterModuleId) params.set("moduleId", filterModuleId);
+  const loadParticipants = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams({
+          page: String(page),
+          pageSize: "25",
+        });
+        if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
+        if (filterModuleId) params.set("moduleId", filterModuleId);
 
-      const res = await fetch(`/api/admin/participants?${params.toString()}`);
-      const json = (await res.json()) as {
-        participants?: ParticipantRecord[];
-        total?: number;
-        error?: string;
-      };
-      if (!res.ok) {
-        setError(json.error || "Erro ao carregar pessoas.");
-        return;
+        const res = await fetch(`/api/admin/participants?${params.toString()}`, {
+          signal,
+        });
+        const json = (await res.json()) as {
+          participants?: ParticipantRecord[];
+          total?: number;
+          error?: string;
+        };
+        if (!res.ok) {
+          setError(json.error || "Erro ao carregar pessoas.");
+          return;
+        }
+        setParticipants(json.participants ?? []);
+        setTotal(json.total ?? 0);
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setError("Falha de conexão ao listar participantes.");
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
       }
-      setParticipants(json.participants ?? []);
-      setTotal(json.total ?? 0);
-    } catch {
-      setError("Falha de conexão ao listar participantes.");
-    } finally {
-      setLoading(false);
-    }
-  }, [page, searchQuery, filterModuleId]);
+    },
+    [page, debouncedSearch, filterModuleId],
+  );
 
   useEffect(() => {
     void loadModules();
   }, [loadModules]);
 
   useEffect(() => {
-    void loadParticipants();
+    const controller = new AbortController();
+    void loadParticipants(controller.signal);
+    return () => controller.abort();
   }, [loadParticipants]);
 
   async function handleManualSubmit(e: React.FormEvent) {
@@ -275,17 +291,63 @@ export default function AdminParticipantsPage() {
     }
   }
 
-  async function handleDelete(id: string, name: string) {
-    if (!window.confirm(`Remover "${name}" e suas matrículas/certificados?`)) {
-      return;
+  async function executeDeleteSingle() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await fetch(`/api/admin/participants/${deleteTarget.id}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(json.error || "Não foi possível excluir o participante.");
+        return;
+      }
+      const deletedName = deleteTarget.fullName;
+      setDeleteTarget(null);
+      setSuccess(`Participante "${deletedName}" excluído com sucesso.`);
+      if (participants.length === 1 && page > 1) {
+        setPage((p) => Math.max(1, p - 1));
+      } else {
+        await loadParticipants();
+      }
+    } catch {
+      setError("Falha de conexão ao excluir participante.");
+    } finally {
+      setDeleting(false);
     }
-    const res = await fetch(`/api/admin/participants/${id}`, {
-      method: "DELETE",
-    });
-    if (res.ok) {
+  }
+
+  async function executeDeleteAll() {
+    setDeleting(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await fetch("/api/admin/participants", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: "EXCLUIR_TODAS_PESSOAS" }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        deletedParticipants?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(json.error || "Não foi possível excluir todos os participantes.");
+        return;
+      }
+      setConfirmDeleteAll(false);
+      setSuccess(
+        `Todos os participantes foram excluídos (${json.deletedParticipants ?? 0} removidos).`,
+      );
+      setPage(1);
       await loadParticipants();
-    } else {
-      setError("Não foi possível excluir o participante.");
+    } catch {
+      setError("Falha de conexão ao excluir todos os participantes.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -295,10 +357,10 @@ export default function AdminParticipantsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h1 className="text-[24px] sm:text-[30px] font-bold tracking-tight text-[#202224]">
             Pessoas & Importação de Planilhas
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-[#606060]">
             Cadastre participantes manualmente, importe planilhas com
             pré-validação e deduplicação por CPF ou exporte códigos emitidos.
           </p>
@@ -336,6 +398,17 @@ export default function AdminParticipantsPage() {
             <UserPlus className="h-4 w-4 shrink-0" />
             Novo Participante
           </Button>
+          {isSuperAdmin && total > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-full sm:w-auto text-[#EF3826] border-[#EF3826]/30 hover:bg-[#EF3826]/10"
+              onClick={() => setConfirmDeleteAll(true)}
+            >
+              <Trash2 className="h-4 w-4 shrink-0" />
+              Excluir Todas
+            </Button>
+          )}
         </div>
       </div>
 
@@ -617,18 +690,18 @@ export default function AdminParticipantsPage() {
             participants.map((p) => (
               <div
                 key={p.id}
-                className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 space-y-2.5"
+                className="rounded-[12px] border border-[#E8E8E8] bg-[#F5F6FA]/60 p-3.5 space-y-2.5"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-semibold text-slate-900 break-words">
+                    <p className="font-bold text-[#202224] break-words">
                       {p.fullName}
                     </p>
-                    <p className="font-mono text-xs text-slate-600 mt-0.5">
+                    <p className="font-mono text-xs text-[#606060] mt-0.5">
                       {p.cpfFormatted}
                     </p>
                     {p.email && (
-                      <p className="text-xs text-slate-600 break-all mt-0.5">
+                      <p className="text-xs text-[#606060] break-all mt-0.5">
                         {p.email}
                       </p>
                     )}
@@ -637,8 +710,8 @@ export default function AdminParticipantsPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleDelete(p.id, p.fullName)}
-                      className="text-red-600 hover:bg-red-50 shrink-0"
+                      onClick={() => setDeleteTarget(p)}
+                      className="text-[#EF3826] hover:bg-[#EF3826]/10 shrink-0"
                       aria-label={`Remover ${p.fullName}`}
                     >
                       <Trash2 className="h-4 w-4" />
@@ -677,40 +750,42 @@ export default function AdminParticipantsPage() {
         <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase">
-                <th className="py-3 pr-4">Nome Completo</th>
-                <th className="py-3 pr-4">CPF</th>
-                <th className="py-3 pr-4">E-mail</th>
-                <th className="py-3 pr-4">Módulos / Status</th>
-                <th className="py-3 text-right">Ações</th>
+              <tr className="bg-[#F1F4F9] text-xs font-bold text-[#202224]">
+                <th className="py-3 pl-4 pr-4 rounded-l-[10px]">Nome Completo</th>
+                <th className="py-3 px-4">CPF</th>
+                <th className="py-3 px-4">E-mail</th>
+                <th className="py-3 px-4">Módulos / Status</th>
+                <th className="py-3 pl-4 pr-4 text-right rounded-r-[10px]">
+                  Ações
+                </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-[#EAEAEA]">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-500">
+                  <td colSpan={5} className="py-8 text-center text-[#606060]">
                     Carregando participantes...
                   </td>
                 </tr>
               ) : participants.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-slate-500">
+                  <td colSpan={5} className="py-8 text-center text-[#606060]">
                     Nenhum participante encontrado.
                   </td>
                 </tr>
               ) : (
                 participants.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50/70">
-                    <td className="py-3 pr-4 font-medium text-slate-900">
+                  <tr key={p.id} className="hover:bg-[#F5F6FA]/70">
+                    <td className="py-3.5 pl-4 pr-4 font-semibold text-[#202224]">
                       {p.fullName}
                     </td>
-                    <td className="py-3 pr-4 font-mono text-xs text-slate-700">
+                    <td className="py-3.5 px-4 font-mono text-xs text-[#606060]">
                       {p.cpfFormatted}
                     </td>
-                    <td className="py-3 pr-4 text-slate-600 text-xs">
+                    <td className="py-3.5 px-4 text-[#606060] text-xs">
                       {p.email || "—"}
                     </td>
-                    <td className="py-3 pr-4">
+                    <td className="py-3.5 px-4">
                       <div className="flex flex-wrap gap-1.5">
                         {p.enrollments.length === 0 ? (
                           <span className="text-xs text-slate-400">
@@ -737,13 +812,13 @@ export default function AdminParticipantsPage() {
                         )}
                       </div>
                     </td>
-                    <td className="py-3 text-right">
+                    <td className="py-3.5 pl-4 pr-4 text-right">
                       {isSuperAdmin ? (
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => handleDelete(p.id, p.fullName)}
-                          className="text-red-600 hover:bg-red-50"
+                          onClick={() => setDeleteTarget(p)}
+                          className="text-[#EF3826] hover:bg-[#EF3826]/10"
                           aria-label={`Remover ${p.fullName}`}
                         >
                           <Trash2 className="h-4 w-4" />
@@ -782,6 +857,31 @@ export default function AdminParticipantsPage() {
           </div>
         </div>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={executeDeleteSingle}
+        title="Excluir Participante"
+        description={
+          deleteTarget
+            ? `Tem certeza que deseja excluir "${deleteTarget.fullName}" (CPF ${deleteTarget.cpfFormatted})? Todas as matrículas e certificados emitidos para esta pessoa serão removidos permanentemente.`
+            : ""
+        }
+        confirmLabel="Excluir Participante"
+        loading={deleting}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteAll}
+        onClose={() => setConfirmDeleteAll(false)}
+        onConfirm={executeDeleteAll}
+        title="Excluir Todas as Pessoas"
+        description={`Atenção: esta ação excluirá permanentemente todos os ${total} participantes cadastrados, além de todas as matrículas e certificados emitidos vinculados a eles.`}
+        confirmLabel="Excluir Todas"
+        confirmText="EXCLUIR"
+        loading={deleting}
+      />
     </div>
   );
 }

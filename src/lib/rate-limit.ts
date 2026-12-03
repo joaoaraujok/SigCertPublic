@@ -52,10 +52,27 @@ function pruneStoreIfNeeded(now: number, maxWindowMs: number): void {
   }
 }
 
+function sanitizeIp(raw: string): string {
+  const cleaned = raw.trim().slice(0, 64).replace(/[^a-zA-Z0-9.:_-]/g, "");
+  return cleaned || "unknown";
+}
+
+/**
+ * Extrai IP do cliente respeitando proxy reverso apenas quando TRUST_PROXY="true",
+ * prevenindo bypass de rate limiting via spoofing de X-Forwarded-For.
+ */
 export function getClientIpFromHeaders(headers: Headers): string {
-  const forwarded = headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return headers.get("x-real-ip")?.trim() || "unknown";
+  if (process.env.TRUST_PROXY === "true") {
+    const forwarded = headers.get("x-forwarded-for");
+    if (forwarded) {
+      return sanitizeIp(forwarded.split(",")[0] ?? "");
+    }
+    const realIp = headers.get("x-real-ip");
+    if (realIp) {
+      return sanitizeIp(realIp);
+    }
+  }
+  return "direct-client";
 }
 
 /**

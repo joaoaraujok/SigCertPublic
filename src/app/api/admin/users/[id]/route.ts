@@ -1,18 +1,30 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { recordAdminAudit } from "@/lib/audit";
 import { hashPassword, requireSuperAdminApi } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { validateStrongPassword } from "@/lib/security";
 import { isValidUuid } from "@/lib/utils";
 
 const UpdateAdminSchema = z.object({
-  name: z.string().trim().min(2, "Informe o nome").optional(),
+  name: z.string().trim().min(2, "Informe o nome").max(150).optional(),
   role: z.enum(["ADMIN", "SUPERADMIN"]).optional(),
   password: z
     .string()
-    .min(8, "A nova senha deve ter ao menos 8 caracteres")
     .max(128)
     .optional()
-    .or(z.literal("")),
+    .or(z.literal(""))
+    .superRefine((pwd, ctx) => {
+      if (!pwd || pwd.length === 0) return;
+      const check = validateStrongPassword(pwd);
+      if (!check.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            check.reason || "A nova senha não atende aos requisitos mínimos.",
+        });
+      }
+    }),
 });
 
 export async function PATCH(
@@ -30,7 +42,15 @@ export async function PATCH(
         { status: 400 },
       );
     }
-    const body = await request.json();
+
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 },
+      );
+    }
+
     const parsed = UpdateAdminSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -41,7 +61,7 @@ export async function PATCH(
 
     const target = await prisma.adminUser.findUnique({
       where: { id },
-      select: { id: true, role: true },
+      select: { id: true, email: true, role: true },
     });
     if (!target) {
       return NextResponse.json(
@@ -78,12 +98,23 @@ export async function PATCH(
       name?: string;
       role?: "ADMIN" | "SUPERADMIN";
       passwordHash?: string;
+      tokenVersion?: { increment: number };
     } = {};
+
+    const roleChanged = Boolean(parsed.data.role && parsed.data.role !== target.role);
+    const passwordChanged = Boolean(
+      parsed.data.password && parsed.data.password.length >= 10,
+    );
 
     if (parsed.data.name) updateData.name = parsed.data.name;
     if (parsed.data.role) updateData.role = parsed.data.role;
-    if (parsed.data.password && parsed.data.password.length >= 8) {
+    if (passwordChanged && parsed.data.password) {
       updateData.passwordHash = await hashPassword(parsed.data.password);
+    }
+
+    // Revoga imediatamente sessões existentes se cargo ou senha foram alterados
+    if (roleChanged || passwordChanged) {
+      updateData.tokenVersion = { increment: 1 };
     }
 
     const updated = await prisma.adminUser.update({
@@ -98,6 +129,20 @@ export async function PATCH(
       },
     });
 
+    await recordAdminAudit({
+      actorId: guard.admin.id,
+      actorEmail: guard.admin.email,
+      action: "ADMIN_USER_UPDATED",
+      targetType: "AdminUser",
+      targetId: updated.id,
+      headers: request.headers,
+      metadata: {
+        roleChanged,
+        passwordChanged,
+        newRole: updated.role,
+      },
+    });
+
     return NextResponse.json({ user: updated });
   } catch (err) {
     console.error("Erro ao atualizar administrador:", err);
@@ -109,7 +154,7 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
@@ -132,7 +177,7 @@ export async function DELETE(
 
     const target = await prisma.adminUser.findUnique({
       where: { id },
-      select: { id: true, role: true },
+      select: { id: true, email: true, role: true },
     });
     if (!target) {
       return NextResponse.json(
@@ -157,6 +202,17 @@ export async function DELETE(
     }
 
     await prisma.adminUser.delete({ where: { id } });
+
+    await recordAdminAudit({
+      actorId: guard.admin.id,
+      actorEmail: guard.admin.email,
+      action: "ADMIN_USER_DELETED",
+      targetType: "AdminUser",
+      targetId: target.id,
+      headers: request.headers,
+      metadata: { deletedEmail: target.email, deletedRole: target.role },
+    });
+
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("Erro ao excluir administrador:", err);

@@ -1,15 +1,26 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { recordAdminAudit } from "@/lib/audit";
 import { hashPassword, requireSuperAdminApi } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { validateStrongPassword } from "@/lib/security";
 
 const CreateAdminSchema = z.object({
-  name: z.string().trim().min(2, "Informe o nome do administrador"),
-  email: z.string().trim().email("E-mail inválido"),
+  name: z.string().trim().min(2, "Informe o nome do administrador").max(150),
+  email: z.string().trim().email("E-mail inválido").max(255),
   password: z
     .string()
-    .min(8, "A senha deve ter ao menos 8 caracteres")
-    .max(128),
+    .min(10, "A senha deve ter no mínimo 10 caracteres")
+    .max(128)
+    .superRefine((pwd, ctx) => {
+      const check = validateStrongPassword(pwd);
+      if (!check.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: check.reason || "Senha não atende aos requisitos mínimos.",
+        });
+      }
+    }),
   role: z.enum(["ADMIN", "SUPERADMIN"]).default("ADMIN"),
 });
 
@@ -44,7 +55,14 @@ export async function POST(request: Request) {
     const guard = await requireSuperAdminApi();
     if (guard.errorResponse) return guard.errorResponse;
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 },
+      );
+    }
+
     const parsed = CreateAdminSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -80,6 +98,16 @@ export async function POST(request: Request) {
         role: true,
         createdAt: true,
       },
+    });
+
+    await recordAdminAudit({
+      actorId: guard.admin.id,
+      actorEmail: guard.admin.email,
+      action: "ADMIN_USER_CREATED",
+      targetType: "AdminUser",
+      targetId: created.id,
+      headers: request.headers,
+      metadata: { role: created.role, targetEmail: created.email },
     });
 
     return NextResponse.json({ user: created }, { status: 201 });

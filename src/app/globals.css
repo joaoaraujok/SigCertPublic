@@ -9,14 +9,14 @@
 html,
 body {
   min-height: 100%;
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: #f5f6fa;
+  color: #202224;
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
 }
 
 ::selection {
-  background-color: #1b4f9c;
+  background-color: #4880ff;
   color: #ffffff;
 }
 
@@ -24,21 +24,21 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom scrollbar sutil alinhada à paleta */
+/* Custom scrollbar sutil alinhada ao DashStack */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #f5f6fa;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: #c9ced6;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: #a4abb8;
 }

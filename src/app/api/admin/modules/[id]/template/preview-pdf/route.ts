@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdminApi } from "@/lib/auth";
+import { AppUserError } from "@/lib/errors";
 import { renderCertificatePdf } from "@/lib/pdf/generate-pdf";
 import { prisma } from "@/lib/prisma";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { LayoutConfigSchema } from "@/lib/template-layout";
 import { isValidUuid } from "@/lib/utils";
 import { generateValidationCodeCandidate } from "@/lib/validation-code";
@@ -13,6 +15,14 @@ export async function POST(
   try {
     const auth = await requireAdminApi();
     if (auth.errorResponse) return auth.errorResponse;
+
+    const rl = consumeRateLimit(`preview-pdf:${auth.admin.id}`, 20, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Muitas pré-visualizações em sequência. Aguarde instantes." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
+      );
+    }
 
     const { id: moduleId } = await context.params;
     if (!isValidUuid(moduleId)) {
@@ -49,7 +59,7 @@ export async function POST(
 
     const body = await request.json().catch(() => ({}));
     let layoutConfig = mod.template?.layoutConfig;
-    if (body.layoutConfig) {
+    if (body && typeof body === "object" && "layoutConfig" in body && body.layoutConfig) {
       const parsed = LayoutConfigSchema.safeParse(body.layoutConfig);
       if (!parsed.success) {
         return NextResponse.json(
@@ -91,19 +101,21 @@ export async function POST(
       headers: {
         "Content-Type": "application/pdf",
         "Content-Disposition": `inline; filename="amostra-${mod.code.toLowerCase()}.pdf"`,
+        "Cache-Control": "no-store",
         "X-Sample-Participant": encodeURIComponent(sampleName),
         "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (err) {
+    if (err instanceof AppUserError) {
+      return NextResponse.json(
+        { error: err.message },
+        { status: err.statusCode },
+      );
+    }
     console.error("Erro ao gerar PDF de amostra:", err);
     return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Erro ao gerar PDF de amostra.",
-      },
+      { error: "Erro interno ao gerar PDF de amostra." },
       { status: 500 },
     );
   }

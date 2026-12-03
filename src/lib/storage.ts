@@ -22,7 +22,11 @@ function getLocalBaseDir(): string {
 
 function sanitizeKey(key: string): string {
   const normalized = key.replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!normalized || normalized.includes("..")) {
+  if (
+    !normalized ||
+    normalized.includes("..") ||
+    /[\x00-\x1f\x7f]/.test(normalized)
+  ) {
     throw new Error("Chave de armazenamento inválida.");
   }
   return normalized;

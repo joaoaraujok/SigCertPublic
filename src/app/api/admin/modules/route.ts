@@ -1,77 +1,52 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { requireAdminApi } from "@/lib/auth";
+import { recordAdminAudit } from "@/lib/audit";
+import { requireAdminApi, requireSuperAdminApi } from "@/lib/auth";
+import {
+  DeleteAllModulesSchema,
+  deleteStorageKeysBestEffort,
+} from "@/lib/cleanup";
 import { generateUniqueModuleCode } from "@/lib/module-code";
+import { listModulesCompact, listModulesSummary } from "@/lib/modules-data";
 import { formatPeriodLabel, isValidPeriodRange } from "@/lib/period";
 import { prisma } from "@/lib/prisma";
+import { cancelActiveBatchesForScope } from "@/lib/queue";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { sanitizeValidationPrefix } from "@/lib/validation-code";
 
 const SyllabusItemSchema = z.object({
-  order: z.number().int().min(1),
-  contentType: z.string().trim().min(1, "Informe o tipo de conteúdo"),
-  contentName: z.string().trim().min(1, "Informe a temática"),
-  hours: z.number().int().min(1, "Carga horária deve ser maior que zero"),
+  order: z.number().int().min(1).max(1000),
+  contentType: z.string().trim().min(1, "Informe o tipo de conteúdo").max(120),
+  contentName: z.string().trim().min(1, "Informe a temática").max(500),
+  hours: z.number().int().min(1, "Carga horária deve ser maior que zero").max(10_000),
 });
 
 const CreateModuleSchema = z.object({
-  name: z.string().trim().min(2, "Informe o nome do módulo"),
-  periodLabel: z.string().trim().optional().default(""),
+  name: z.string().trim().min(2, "Informe o nome do módulo").max(250),
+  periodLabel: z.string().trim().max(150).optional().default(""),
   startMonth: z.number().int().min(1).max(12).optional(),
   startYear: z.number().int().min(1990).max(2100).optional(),
   endMonth: z.number().int().min(1).max(12).optional(),
   endYear: z.number().int().min(1990).max(2100).optional(),
-  workloadHours: z.number().int().min(1, "Informe a carga horária total"),
-  validationPrefix: z.string().trim().min(2).default("ARAPIRACA"),
+  workloadHours: z.number().int().min(1, "Informe a carga horária total").max(50_000),
+  validationPrefix: z.string().trim().min(2).max(40).default("ARAPIRACA"),
   validationYear: z.number().int().min(2000).max(2100).default(2026),
-  syllabusItems: z.array(SyllabusItemSchema).default([]),
+  syllabusItems: z.array(SyllabusItemSchema).max(200).default([]),
 });
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const auth = await requireAdminApi();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const [modules, certCounts, issuedByModule] = await Promise.all([
-      prisma.module.findMany({
-        include: {
-          syllabusItems: { orderBy: { order: "asc" } },
-          template: {
-            select: {
-              id: true,
-              frontImageKey: true,
-              backImageKey: true,
-              updatedAt: true,
-            },
-          },
-          _count: {
-            select: { enrollments: true, syllabusItems: true },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.certificate.groupBy({
-        by: ["status"],
-        _count: { _all: true },
-      }),
-      prisma.enrollment.groupBy({
-        by: ["moduleId"],
-        where: { certificate: { isNot: null } },
-        _count: { _all: true },
-      }),
-    ]);
-
-    const issuedMap = new Map<string, number>();
-    for (const item of issuedByModule) {
-      issuedMap.set(item.moduleId, item._count._all);
+    const compact = request.nextUrl.searchParams.get("compact") === "1";
+    if (compact) {
+      const modules = await listModulesCompact();
+      return NextResponse.json({ modules });
     }
 
-    return NextResponse.json({
-      modules: modules.map((m) => ({
-        ...m,
-        issuedCount: issuedMap.get(m.id) ?? 0,
-      })),
-      totalCertificates: certCounts.reduce((acc, c) => acc + c._count._all, 0),
-    });
+    const result = await listModulesSummary();
+    return NextResponse.json(result);
   } catch (err) {
     console.error("Erro ao listar módulos:", err);
     return NextResponse.json(
@@ -86,7 +61,13 @@ export async function POST(request: NextRequest) {
     const auth = await requireAdminApi();
     if (auth.errorResponse) return auth.errorResponse;
 
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 },
+      );
+    }
     const parsed = CreateModuleSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
@@ -177,6 +158,77 @@ export async function POST(request: NextRequest) {
     console.error("Erro ao criar módulo:", err);
     return NextResponse.json(
       { error: "Erro ao cadastrar módulo." },
+      { status: 500 },
+    );
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const guard = await requireSuperAdminApi();
+    if (guard.errorResponse) return guard.errorResponse;
+
+    const rl = consumeRateLimit(`bulk-delete-modules:${guard.admin.id}`, 10, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Muitas exclusões em sequência. Aguarde instantes." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } },
+      );
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const parsed = DeleteAllModulesSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        {
+          error:
+            "Confirmação inválida. Informe { confirm: \"EXCLUIR_TODOS_MODULOS\" }.",
+        },
+        { status: 400 },
+      );
+    }
+
+    await cancelActiveBatchesForScope();
+
+    const [templates, certs] = await Promise.all([
+      prisma.certificateTemplate.findMany({
+        select: { frontImageKey: true, backImageKey: true },
+      }),
+      prisma.certificate.findMany({
+        select: { pdfStorageKey: true },
+      }),
+    ]);
+
+    const certKeys = certs.map((c) => c.pdfStorageKey);
+    const storageKeys = [
+      ...templates.flatMap((t) => [t.frontImageKey, t.backImageKey]),
+      ...certKeys,
+    ];
+
+    const result = await prisma.module.deleteMany({});
+    await deleteStorageKeysBestEffort(storageKeys);
+
+    await recordAdminAudit({
+      actorId: guard.admin.id,
+      actorEmail: guard.admin.email,
+      action: "MODULES_DELETED_ALL",
+      targetType: "Module",
+      headers: request.headers,
+      metadata: {
+        deletedModules: result.count,
+        deletedCertificates: certKeys.length,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      deletedModules: result.count,
+      deletedCertificates: certKeys.length,
+    });
+  } catch (err) {
+    console.error("Erro ao excluir todos os módulos:", err);
+    return NextResponse.json(
+      { error: "Erro ao excluir todos os módulos." },
       { status: 500 },
     );
   }

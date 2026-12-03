@@ -1,22 +1,41 @@
 import ExcelJS from "exceljs";
 import { NextResponse, type NextRequest } from "next/server";
+import { recordAdminAudit } from "@/lib/audit";
 import { requireSuperAdminApi } from "@/lib/auth";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import { getDetailedReportData, type ReportPeriodKey } from "@/lib/report-data";
 import { sanitizeSpreadsheetFormula } from "@/lib/security";
-import { formatDateTimePtBr } from "@/lib/utils";
+import { formatDateTimePtBr, isValidUuid } from "@/lib/utils";
 
 export async function GET(request: NextRequest) {
   try {
     const guard = await requireSuperAdminApi();
     if (guard.errorResponse) return guard.errorResponse;
 
+    const rl = consumeRateLimit(`report-export:${guard.admin.id}`, 15, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Muitas exportações em sequência. Aguarde instantes." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rl.retryAfterSeconds) },
+        },
+      );
+    }
+
     const rawPeriod = (request.nextUrl.searchParams.get("period") || "all")
       .trim()
       .toLowerCase();
     const period: ReportPeriodKey =
       rawPeriod === "week" || rawPeriod === "month" ? rawPeriod : "all";
-    const moduleId =
-      (request.nextUrl.searchParams.get("moduleId") || "").trim() || null;
+    const rawModuleId = (request.nextUrl.searchParams.get("moduleId") || "").trim();
+    if (rawModuleId && !isValidUuid(rawModuleId)) {
+      return NextResponse.json(
+        { error: "Identificador de módulo inválido." },
+        { status: 400 },
+      );
+    }
+    const moduleId = rawModuleId || null;
 
     const data = await getDetailedReportData(period, moduleId);
 
@@ -115,12 +134,26 @@ export async function GET(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    await recordAdminAudit({
+      actorId: guard.admin.id,
+      actorEmail: guard.admin.email,
+      action: "REPORT_EXPORTED",
+      targetType: "Report",
+      targetId: moduleId ?? "all",
+      headers: request.headers,
+      metadata: { period, moduleId },
+    });
+
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
         "Content-Type":
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "Content-Disposition": `attachment; filename="sigcert-relatorio-${period}.xlsx"`,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Robots-Tag": "noindex, nofollow",
       },
     });
   } catch (err) {

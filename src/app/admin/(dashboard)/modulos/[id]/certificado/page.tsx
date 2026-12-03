@@ -118,6 +118,19 @@ export default function CertificateVisualEditorPage({
   const [backImageUrl, setBackImageUrl] = useState("");
   const [layout, setLayout] = useState<LayoutConfig>(DEFAULT_LAYOUT_CONFIG);
 
+  const usedFontFamilies = useMemo<FontFamilyOption[]>(() => {
+    const list: FontFamilyOption[] = [
+      layout.front.courseName.fontFamily,
+      layout.front.participantName.fontFamily,
+      layout.front.certificationText.fontFamily,
+      layout.back.syllabusTable.headerFontFamily,
+      layout.back.syllabusTable.bodyFontFamily,
+      layout.back.syllabusTable.footerFontFamily,
+      layout.back.validationCode.fontFamily,
+    ];
+    return Array.from(new Set(list));
+  }, [layout]);
+
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 840, height: 594 });
 
@@ -405,7 +418,7 @@ export default function CertificateVisualEditorPage({
     width: "18px",
     height: "18px",
     borderRadius: "9999px",
-    backgroundColor: "#1B4F9C",
+    backgroundColor: "#4880FF",
     border: "2px solid #ffffff",
     boxShadow: "0 1px 3px rgba(15,23,42,0.35)",
     zIndex: 30,
@@ -529,7 +542,7 @@ export default function CertificateVisualEditorPage({
 
   return (
     <div className="space-y-5">
-      <CertificateFontsLoader />
+      <CertificateFontsLoader families={usedFontFamilies} />
 
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="min-w-0">
@@ -540,10 +553,10 @@ export default function CertificateVisualEditorPage({
             <ArrowLeft className="h-3.5 w-3.5" />
             Voltar ao Módulo {moduleData.code}
           </Link>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 mt-1">
+          <h1 className="text-[24px] sm:text-[30px] font-bold tracking-tight text-[#202224] mt-1">
             Editor Visual Frente e Verso
           </h1>
-          <p className="text-sm text-slate-600 break-words">{moduleData.name}</p>
+          <p className="text-sm text-[#606060] break-words">{moduleData.name}</p>
         </div>
 
         <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
@@ -692,10 +705,10 @@ export default function CertificateVisualEditorPage({
                   key={key}
                   type="button"
                   onClick={() => setSelectedBox(key)}
-                  className={`rounded-full px-3 py-1.5 sm:py-1 text-xs font-medium border transition-colors ${
+                  className={`rounded-full px-3 py-1.5 sm:py-1 text-xs font-bold border transition-colors ${
                     active
-                      ? "border-brand-600 bg-brand-600 text-white shadow-sm"
-                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      ? "border-[#4880FF] bg-[#4880FF] text-white shadow-sm"
+                      : "border-[#D5D5D5] bg-white text-[#202224] hover:bg-[#F5F6FA]"
                   }`}
                 >
                   {BOX_CONSTRAINTS[key].label}

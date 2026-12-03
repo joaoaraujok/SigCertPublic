@@ -1,6 +1,10 @@
 import ExcelJS from "exceljs";
 import { formatCpf, isValidCpf, normalizeCpf } from "@/lib/cpf";
-import { sanitizeSpreadsheetFormula } from "@/lib/security";
+import { AppUserError } from "@/lib/errors";
+import {
+  detectSpreadsheetContentSafety,
+  sanitizeSpreadsheetFormula,
+} from "@/lib/security";
 
 const MAX_SPREADSHEET_ROWS = 10_000;
 
@@ -138,15 +142,23 @@ export async function parseParticipantsSpreadsheet(
   let matrix: Array<{ rowNumber: number; cells: string[] }> = [];
 
   if (ext === "csv") {
+    const safety = detectSpreadsheetContentSafety(buffer, "csv");
+    if (!safety.valid) {
+      throw new AppUserError(safety.reason || "Arquivo CSV inválido.");
+    }
     const text = buffer.toString("utf-8");
     const csvRows = parseCsvLines(text);
     matrix = csvRows.map((cells, idx) => ({ rowNumber: idx + 1, cells }));
   } else if (ext === "xlsx") {
+    const safety = detectSpreadsheetContentSafety(buffer, "xlsx");
+    if (!safety.valid) {
+      throw new AppUserError(safety.reason || "Arquivo XLSX inválido.");
+    }
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
     const worksheet = workbook.worksheets[0];
     if (!worksheet) {
-      throw new Error("A planilha não possui abas válidas.");
+      throw new AppUserError("A planilha não possui abas válidas.");
     }
     worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
       const cells: string[] = [];
@@ -159,17 +171,19 @@ export async function parseParticipantsSpreadsheet(
       }
     });
   } else {
-    throw new Error("Formato não suportado. Envie um arquivo .xlsx ou .csv.");
+    throw new AppUserError(
+      "Formato não suportado. Envie um arquivo .xlsx ou .csv.",
+    );
   }
 
   if (matrix.length < 2) {
-    throw new Error(
+    throw new AppUserError(
       "A planilha precisa conter uma linha de cabeçalho e ao menos uma linha de dados.",
     );
   }
 
   if (matrix.length - 1 > MAX_SPREADSHEET_ROWS) {
-    throw new Error(
+    throw new AppUserError(
       `A planilha excede o limite de ${MAX_SPREADSHEET_ROWS} linhas por importação.`,
     );
   }
@@ -186,7 +200,7 @@ export async function parseParticipantsSpreadsheet(
   );
 
   if (nameIdx === -1 || cpfIdx === -1) {
-    throw new Error(
+    throw new AppUserError(
       'Cabeçalho obrigatório não encontrado. Certifique-se de que existem as colunas "Nome completo" e "CPF".',
     );
   }

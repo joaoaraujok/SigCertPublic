@@ -4,3 +4,6 @@ allowBuilds:
   esbuild: true
   msgpackr-extract: true
   prisma: true
+overrides:
+  postcss: '^8.5.23'
+  effect: '^3.22.1'

@@ -58,7 +58,7 @@ export async function GET(request: NextRequest) {
           certificateId: cert?.id ?? null,
           metadata: {
             reason: cert ? "REVOKED" : "NOT_FOUND",
-            code,
+            code: code.slice(0, 64),
           },
         },
       });
@@ -71,7 +71,13 @@ export async function GET(request: NextRequest) {
             ? "Este certificado foi revogado pela instituição emissora."
             : "Nenhum certificado encontrado para o código informado.",
         },
-        { status: cert ? 200 : 404 },
+        {
+          status: cert ? 200 : 404,
+          headers: {
+            "Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex, nofollow",
+          },
+        },
       );
     }
 
@@ -86,27 +92,35 @@ export async function GET(request: NextRequest) {
 
     const grouped = groupSyllabusItems(cert.enrollment.module.syllabusItems);
 
-    return NextResponse.json({
-      valid: true,
-      status: cert.status,
-      certificate: {
-        id: cert.id,
-        validationCode: cert.validationCode,
-        generatedAt: cert.generatedAt,
-        participantName: cert.enrollment.participant.fullName,
-        maskedCpf: maskCpf(cert.enrollment.participant.cpf),
-        moduleName: cert.enrollment.module.name,
-        moduleCode: cert.enrollment.module.code,
-        periodLabel: cert.enrollment.module.periodLabel,
-        workloadHours: cert.enrollment.module.workloadHours,
-        syllabusRows: grouped.rows,
-        totalHours:
-          grouped.totalHours > 0
-            ? grouped.totalHours
-            : cert.enrollment.module.workloadHours,
-        downloadUrl: `/api/certificados/${cert.id}/download`,
+    return NextResponse.json(
+      {
+        valid: true,
+        status: cert.status,
+        certificate: {
+          id: cert.id,
+          validationCode: cert.validationCode,
+          generatedAt: cert.generatedAt,
+          participantName: cert.enrollment.participant.fullName,
+          maskedCpf: maskCpf(cert.enrollment.participant.cpf),
+          moduleName: cert.enrollment.module.name,
+          moduleCode: cert.enrollment.module.code,
+          periodLabel: cert.enrollment.module.periodLabel,
+          workloadHours: cert.enrollment.module.workloadHours,
+          syllabusRows: grouped.rows,
+          totalHours:
+            grouped.totalHours > 0
+              ? grouped.totalHours
+              : cert.enrollment.module.workloadHours,
+          downloadUrl: `/api/certificados/${cert.id}/download`,
+        },
       },
-    });
+      {
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Robots-Tag": "noindex, nofollow",
+        },
+      },
+    );
   } catch (err) {
     console.error("Erro na validação pública:", err);
     return NextResponse.json(

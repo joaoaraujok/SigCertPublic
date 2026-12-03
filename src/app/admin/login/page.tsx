@@ -45,40 +45,45 @@ function AdminLoginForm() {
   }
 
   return (
-    <div className="min-h-[100dvh] flex flex-col items-center justify-center bg-slate-50 px-4 py-8 sm:py-12">
-      <div className="w-full max-w-md space-y-6">
+    <div className="min-h-[100dvh] flex flex-col items-center justify-center bg-[#F5F6FA] px-4 py-8 sm:py-12 relative overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-gradient-to-b from-[#4880FF]/10 to-transparent"
+      />
+      <div className="relative w-full max-w-md space-y-6">
         <div className="text-center">
           <Link
             href="/"
-            className="inline-flex items-center gap-2.5 text-brand-700"
+            className="inline-flex items-center gap-2.5"
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-700 text-white">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[12px] bg-[#4880FF] text-white shadow-[0_6px_14px_-4px_rgba(72,128,255,0.45)]">
               <Award className="h-6 w-6" />
             </div>
-            <span className="text-2xl font-bold tracking-tight text-slate-900">
-              SigCert
+            <span className="text-[28px] font-extrabold tracking-tight leading-none">
+              <span className="text-[#4880FF]">Sig</span>
+              <span className="text-[#202224]">Cert</span>
             </span>
           </Link>
-          <h1 className="mt-4 text-xl font-bold text-slate-900">
-            Acesso Administrativo
+          <h1 className="mt-5 text-[24px] font-bold text-[#202224]">
+            Entrar no Painel
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-[#606060]">
             Entre com suas credenciais para gerenciar módulos, participantes e
             certificados.
           </p>
         </div>
 
-        <Card className="p-5 sm:p-8">
+        <Card className="rounded-[20px] p-6 sm:p-9 border-[#E8E8E8]">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label
                 htmlFor="email"
-                className="block text-sm font-medium text-slate-700 mb-1.5"
+                className="block text-sm font-semibold text-[#202224] mb-1.5"
               >
                 E-mail institucional
               </label>
               <div className="relative">
-                <Mail className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Mail className="h-4 w-4 text-[#606060] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <Input
                   id="email"
                   type="email"
@@ -86,7 +91,7 @@ function AdminLoginForm() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="admin@sigcert.local"
-                  className="pl-9"
+                  className="pl-9 bg-[#F1F4F9]"
                   autoComplete="email"
                 />
               </div>
@@ -95,12 +100,12 @@ function AdminLoginForm() {
             <div>
               <label
                 htmlFor="password"
-                className="block text-sm font-medium text-slate-700 mb-1.5"
+                className="block text-sm font-semibold text-[#202224] mb-1.5"
               >
                 Senha
               </label>
               <div className="relative">
-                <Lock className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Lock className="h-4 w-4 text-[#606060] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <Input
                   id="password"
                   type="password"
@@ -108,7 +113,7 @@ function AdminLoginForm() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="pl-9"
+                  className="pl-9 bg-[#F1F4F9]"
                   autoComplete="current-password"
                 />
               </div>
@@ -122,8 +127,8 @@ function AdminLoginForm() {
           </form>
         </Card>
 
-        <p className="text-center text-xs text-slate-500">
-          <Link href="/" className="hover:text-brand-700 hover:underline">
+        <p className="text-center text-xs text-[#606060]">
+          <Link href="/" className="font-semibold hover:text-[#4880FF] hover:underline">
             Voltar ao portal público de consulta
           </Link>
         </p>

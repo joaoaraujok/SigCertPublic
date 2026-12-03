@@ -4,11 +4,13 @@ import React, { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  Ban,
   CheckCircle2,
   Download,
   Paintbrush,
   Play,
   RefreshCw,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import {
@@ -18,6 +20,7 @@ import {
   Card,
   ProgressBar,
 } from "@/components/ui/primitives";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useAdminSession } from "@/components/admin/AdminContext";
 
 interface GenerationStatusResponse {
@@ -42,7 +45,7 @@ interface GenerationStatusResponse {
   readyToGenerate: boolean;
   latestBatch: {
     id: string;
-    status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+    status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED" | "CANCELLED";
     totalCount: number;
     processedCount: number;
     failedCount: number;
@@ -50,6 +53,17 @@ interface GenerationStatusResponse {
     createdAt: string;
   } | null;
 }
+
+const BATCH_STATUS_LABEL: Record<
+  NonNullable<GenerationStatusResponse["latestBatch"]>["status"],
+  string
+> = {
+  PENDING: "Na fila",
+  PROCESSING: "Processando",
+  COMPLETED: "Concluído",
+  FAILED: "Falhou",
+  CANCELLED: "Cancelado",
+};
 
 export default function BatchGenerationPage({
   params,
@@ -63,7 +77,14 @@ export default function BatchGenerationPage({
     useState<GenerationStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [confirmCancelAndDeleteOpen, setConfirmCancelAndDeleteOpen] =
+    useState(false);
+  const [confirmDeleteModuleCertsOpen, setConfirmDeleteModuleCertsOpen] =
+    useState(false);
+  const [deletingModuleCerts, setDeletingModuleCerts] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
 
   const fetchStatus = useCallback(async () => {
     try {
@@ -104,6 +125,7 @@ export default function BatchGenerationPage({
   async function startBatch(regenerateExisting: boolean) {
     setSubmitting(true);
     setError(null);
+    setSuccess(null);
     try {
       const res = await fetch(`/api/admin/modules/${id}/generate`, {
         method: "POST",
@@ -120,6 +142,76 @@ export default function BatchGenerationPage({
       setError("Falha de conexão ao iniciar lote.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleCancelBatch(deleteGenerated: boolean) {
+    if (!statusData?.latestBatch) return;
+    setCancelling(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await fetch(`/api/admin/modules/${id}/generate/cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          batchId: statusData.latestBatch.id,
+          deleteGenerated,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        deletedCertificates?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(json.error || "Não foi possível cancelar a geração.");
+        return;
+      }
+      setConfirmCancelAndDeleteOpen(false);
+      setSuccess(
+        deleteGenerated
+          ? `Geração cancelada e apagada (${json.deletedCertificates ?? 0} certificados do lote removidos).`
+          : "Geração cancelada. Os certificados já concluídos antes da interrupção foram mantidos.",
+      );
+      await fetchStatus();
+    } catch {
+      setError("Falha de conexão ao cancelar geração.");
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  async function executeDeleteModuleCertificates() {
+    setDeletingModuleCerts(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await fetch("/api/admin/certificates", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope: "module",
+          moduleId: id,
+          confirm: "EXCLUIR_CERTIFICADOS_MODULO",
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        deletedCertificates?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(json.error || "Não foi possível excluir certificados do módulo.");
+        return;
+      }
+      setConfirmDeleteModuleCertsOpen(false);
+      setSuccess(
+        `Certificados do módulo excluídos (${json.deletedCertificates ?? 0} removidos).`,
+      );
+      await fetchStatus();
+    } catch {
+      setError("Falha de conexão ao excluir certificados do módulo.");
+    } finally {
+      setDeletingModuleCerts(false);
     }
   }
 
@@ -165,10 +257,10 @@ export default function BatchGenerationPage({
             <ArrowLeft className="h-3.5 w-3.5" />
             Voltar ao Módulo {mod.code}
           </Link>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 mt-1">
+          <h1 className="text-[24px] sm:text-[30px] font-bold tracking-tight text-[#202224] mt-1">
             Geração em Lote de Certificados
           </h1>
-          <p className="text-sm text-slate-600 break-words">{mod.name}</p>
+          <p className="text-sm text-[#606060] break-words">{mod.name}</p>
         </div>
 
         <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
@@ -188,6 +280,7 @@ export default function BatchGenerationPage({
       </div>
 
       {error && <Alert variant="danger">{error}</Alert>}
+      {success && <Alert variant="success">{success}</Alert>}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <Card className="p-4 sm:p-6 space-y-4">
@@ -212,27 +305,27 @@ export default function BatchGenerationPage({
 
         <Card className="p-4 sm:p-6 lg:col-span-2 space-y-5">
           <div className="grid grid-cols-3 gap-2 sm:gap-4">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 sm:p-3.5">
-              <p className="text-[11px] sm:text-xs text-slate-500 leading-tight">
+            <div className="rounded-[12px] border border-[#E8E8E8] bg-[#F5F6FA] p-2.5 sm:p-3.5">
+              <p className="text-[11px] sm:text-xs font-semibold text-[#606060] leading-tight">
                 Total de Inscritos
               </p>
-              <p className="mt-1 text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
+              <p className="mt-1 text-xl sm:text-2xl font-bold text-[#202224] tabular-nums">
                 {counts.totalEnrollments}
               </p>
             </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 sm:p-3.5">
-              <p className="text-[11px] sm:text-xs text-slate-500 leading-tight">
+            <div className="rounded-[12px] border border-[#E8E8E8] bg-[#F5F6FA] p-2.5 sm:p-3.5">
+              <p className="text-[11px] sm:text-xs font-semibold text-[#606060] leading-tight">
                 Já Emitidos
               </p>
-              <p className="mt-1 text-xl sm:text-2xl font-bold text-emerald-700 tabular-nums">
+              <p className="mt-1 text-xl sm:text-2xl font-bold text-[#00B69B] tabular-nums">
                 {counts.generatedCount}
               </p>
             </div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 sm:p-3.5">
-              <p className="text-[11px] sm:text-xs text-slate-500 leading-tight">
+            <div className="rounded-[12px] border border-[#E8E8E8] bg-[#F5F6FA] p-2.5 sm:p-3.5">
+              <p className="text-[11px] sm:text-xs font-semibold text-[#606060] leading-tight">
                 Pendentes
               </p>
-              <p className="mt-1 text-xl sm:text-2xl font-bold text-amber-700 tabular-nums">
+              <p className="mt-1 text-xl sm:text-2xl font-bold text-[#D97706] tabular-nums">
                 {counts.pendingCount}
               </p>
             </div>
@@ -269,6 +362,18 @@ export default function BatchGenerationPage({
                 Regerar Todos Mantendo Códigos Existentes
               </Button>
             )}
+
+            {!isRunning && isSuperAdmin && counts.generatedCount > 0 && (
+              <Button
+                variant="outline"
+                disabled={submitting || deletingModuleCerts}
+                onClick={() => setConfirmDeleteModuleCertsOpen(true)}
+                className="w-full sm:w-auto text-[#EF3826] border-[#EF3826]/30 hover:bg-[#EF3826]/10"
+              >
+                <Trash2 className="h-4 w-4 shrink-0" />
+                Excluir Certificados do Módulo ({counts.generatedCount})
+              </Button>
+            )}
           </div>
 
           {latestBatch && (
@@ -284,10 +389,12 @@ export default function BatchGenerationPage({
                         ? "success"
                         : latestBatch.status === "FAILED"
                           ? "danger"
-                          : "brand"
+                          : latestBatch.status === "CANCELLED"
+                            ? "warning"
+                            : "brand"
                     }
                   >
-                    {latestBatch.status}
+                    {BATCH_STATUS_LABEL[latestBatch.status] ?? latestBatch.status}
                   </Badge>
                 </div>
                 <span className="font-mono text-xs text-slate-700 tabular-nums">
@@ -302,10 +409,58 @@ export default function BatchGenerationPage({
                 value={batchProcessedTotal}
                 max={latestBatch.totalCount}
               />
+
+              {isRunning && (
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 pt-2 border-t border-slate-200">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={cancelling}
+                    onClick={() => void handleCancelBatch(false)}
+                    className="w-full sm:w-auto"
+                  >
+                    <Ban className="h-4 w-4 shrink-0" />
+                    {cancelling ? "Cancelando..." : "Cancelar Geração"}
+                  </Button>
+                  {isSuperAdmin && (
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      disabled={cancelling}
+                      onClick={() => setConfirmCancelAndDeleteOpen(true)}
+                      className="w-full sm:w-auto"
+                    >
+                      <Trash2 className="h-4 w-4 shrink-0" />
+                      Cancelar e Apagar Geração
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </Card>
       </div>
+
+      <ConfirmDialog
+        open={confirmCancelAndDeleteOpen}
+        onClose={() => setConfirmCancelAndDeleteOpen(false)}
+        onConfirm={() => handleCancelBatch(true)}
+        title="Cancelar e Apagar Geração"
+        description="O processamento em andamento será interrompido imediatamente e todos os certificados já emitidos por este lote serão apagados do banco e do armazenamento."
+        confirmLabel="Cancelar e Apagar"
+        loading={cancelling}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteModuleCertsOpen}
+        onClose={() => setConfirmDeleteModuleCertsOpen(false)}
+        onConfirm={executeDeleteModuleCertificates}
+        title="Excluir Certificados do Módulo"
+        description={`Todos os ${counts.generatedCount} certificados emitidos para "${mod.name}" e seus PDFs serão excluídos permanentemente.`}
+        confirmLabel="Excluir Certificados"
+        confirmText="EXCLUIR"
+        loading={deletingModuleCerts}
+      />
     </div>
   );
 }

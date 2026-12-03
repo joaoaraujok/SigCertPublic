@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
+import { loadAllCertificateFonts, loadCertificateFont } from "@/components/admin/CertificateFontsLoader";
 import {
   FONT_CATALOG,
   FONT_CATEGORY_LABELS,
@@ -23,11 +24,17 @@ export function FontSelect({
   className?: string;
   id?: string;
 }) {
+  useEffect(() => {
+    void loadCertificateFont(value);
+  }, [value]);
+
   return (
     <div className="space-y-1.5 min-w-0">
       <select
         id={id}
         value={value}
+        onFocus={() => void loadAllCertificateFonts()}
+        onMouseDown={() => void loadAllCertificateFonts()}
         onChange={(e) => onChange(e.target.value as FontFamilyOption)}
         style={{ fontFamily: getFontCssFamily(value) }}
         className={cn(

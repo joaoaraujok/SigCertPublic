@@ -3,12 +3,19 @@ services:
     image: postgres:16-alpine
     container_name: sigcert-postgres
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
-      POSTGRES_DB: sigcert
-      POSTGRES_USER: sigcert
-      POSTGRES_PASSWORD: sigcert_dev_password
+      POSTGRES_DB: ${POSTGRES_DB:-sigcert}
+      POSTGRES_USER: ${POSTGRES_USER:-sigcert}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sigcert_dev_password}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sigcert} -d ${POSTGRES_DB:-sigcert}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     volumes:
       - sigcert_pgdata:/var/lib/postgresql/data
 
@@ -16,8 +23,15 @@ services:
     image: redis:7-alpine
     container_name: sigcert-redis
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     volumes:
       - sigcert_redisdata:/data
 
@@ -25,13 +39,15 @@ services:
     image: quay.io/minio/minio:RELEASE.2024-01-18T22-51-28Z
     container_name: sigcert-minio
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin_dev_password
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin_dev_password}
     ports:
-      - "9010:9000"
-      - "9011:9001"
+      - "127.0.0.1:9010:9000"
+      - "127.0.0.1:9011:9001"
     volumes:
       - sigcert_miniodata:/data
 

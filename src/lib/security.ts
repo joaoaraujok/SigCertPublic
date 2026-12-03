@@ -57,20 +57,141 @@ export function isAllowedTemplateImageKey(
 }
 
 /**
- * Neutraliza Excel Formula Injection (CSV/XLSX) prefixando valores perigosos com apóstrofo.
+ * Neutraliza Excel Formula Injection (CSV/XLSX) prefixando valores perigosos com apóstrofo,
+ * mesmo após espaços iniciais ou quebras de linha.
  */
 export function sanitizeSpreadsheetFormula(value: string): string {
   if (!value) return value;
-  const first = value.charAt(0);
+  const trimmed = value.trimStart();
+  const first = trimmed.charAt(0);
   if (
     first === "=" ||
     first === "+" ||
     first === "-" ||
     first === "@" ||
-    first === "\t" ||
-    first === "\r"
+    value.charAt(0) === "\t" ||
+    value.charAt(0) === "\r" ||
+    value.charAt(0) === "\n"
   ) {
     return `'${value}`;
   }
   return value;
+}
+
+const COMMON_WEAK_PASSWORDS = new Set([
+  "1234567890",
+  "123456789012",
+  "admin@123456",
+  "admin123456",
+  "password123",
+  "password@123",
+  "qwerty12345",
+  "sigcert12345",
+  "changeme123!",
+]);
+
+/**
+ * Política mínima de senha forte (OWASP ASVS L2): >=10 chars com maiúscula, minúscula, dígito e símbolo.
+ */
+export function validateStrongPassword(password: string): {
+  valid: boolean;
+  reason?: string;
+} {
+  if (password.length < 10) {
+    return {
+      valid: false,
+      reason: "A senha deve conter no mínimo 10 caracteres.",
+    };
+  }
+  if (password.length > 128) {
+    return {
+      valid: false,
+      reason: "A senha deve conter no máximo 128 caracteres.",
+    };
+  }
+  if (
+    !/[a-z]/.test(password) ||
+    !/[A-Z]/.test(password) ||
+    !/[0-9]/.test(password) ||
+    !/[^A-Za-z0-9]/.test(password)
+  ) {
+    return {
+      valid: false,
+      reason:
+        "A senha deve combinar letras maiúsculas, minúsculas, números e ao menos um caractere especial.",
+    };
+  }
+  if (COMMON_WEAK_PASSWORDS.has(password.trim().toLowerCase())) {
+    return {
+      valid: false,
+      reason: "A senha informada é muito comum. Escolha uma combinação única.",
+    };
+  }
+  return { valid: true };
+}
+
+/**
+ * Valida magic bytes de XLSX (assinatura ZIP) e rejeita bytes binários NUL em CSV.
+ */
+export function detectSpreadsheetContentSafety(
+  buffer: Buffer,
+  ext: "xlsx" | "csv",
+): { valid: boolean; reason?: string } {
+  if (buffer.length === 0) {
+    return { valid: false, reason: "Arquivo de planilha vazio." };
+  }
+
+  if (ext === "xlsx") {
+    const isZipHeader =
+      buffer.length >= 4 &&
+      buffer[0] === 0x50 &&
+      buffer[1] === 0x4b &&
+      ((buffer[2] === 0x03 && buffer[3] === 0x04) ||
+        (buffer[2] === 0x05 && buffer[3] === 0x06));
+    if (!isZipHeader) {
+      return {
+        valid: false,
+        reason: "O conteúdo do arquivo não corresponde a um .xlsx válido.",
+      };
+    }
+    return { valid: true };
+  }
+
+  // Para CSV, rejeita NUL bytes nos primeiros 8 KB (arquivos binários disfarçados)
+  const sample = buffer.subarray(0, 8192);
+  if (sample.includes(0x00)) {
+    return {
+      valid: false,
+      reason: "Arquivo .csv contém bytes binários inválidos.",
+    };
+  }
+  return { valid: true };
+}
+
+const HEX_COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;
+
+export function sanitizeHexColor(color: string, fallback: string): string {
+  const safeFallback = HEX_COLOR_REGEX.test(fallback) ? fallback : "#111827";
+  if (typeof color !== "string") return safeFallback;
+  const trimmed = color.trim();
+  return HEX_COLOR_REGEX.test(trimmed) ? trimmed : safeFallback;
+}
+
+const SAFE_IMAGE_DATA_URI_REGEX =
+  /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function isSafeImageDataUri(
+  uri: string | null | undefined,
+): uri is string {
+  if (!uri || typeof uri !== "string") return false;
+  return SAFE_IMAGE_DATA_URI_REGEX.test(uri);
+}
+
+export function isValidHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
 }

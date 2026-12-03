@@ -2,6 +2,7 @@
 
 import React, { use, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowDown,
   ArrowLeft,
@@ -14,6 +15,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { Alert, Badge, Button, Card, Input } from "@/components/ui/primitives";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { useAdminSession } from "@/components/admin/AdminContext";
 import { PeriodSelector } from "@/components/admin/PeriodSelector";
 import {
   formatPeriodLabel,
@@ -57,9 +60,13 @@ export default function EditModulePage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
+  const router = useRouter();
+  const { isSuperAdmin } = useAdminSession();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -239,6 +246,26 @@ export default function EditModulePage({
     }
   }
 
+  async function executeDeleteModule() {
+    setDeleting(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/modules/${id}`, {
+        method: "DELETE",
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(json.error || "Não foi possível excluir o módulo.");
+        return;
+      }
+      router.push("/admin/modulos");
+    } catch {
+      setError("Falha de conexão ao excluir módulo.");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   if (loading) {
     return <Card className="p-8 text-sm text-slate-600">Carregando módulo...</Card>;
   }
@@ -257,12 +284,12 @@ export default function EditModulePage({
             Voltar para Módulos
           </Link>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 break-words">
+            <h1 className="text-[24px] sm:text-[30px] font-bold tracking-tight text-[#202224] break-words">
               {name || "Editar Módulo"}
             </h1>
             <Badge variant="brand">{code}</Badge>
           </div>
-          <p className="text-sm text-slate-600 tabular-nums">
+          <p className="text-sm text-[#606060] tabular-nums">
             {enrollmentsCount} participantes vinculados
           </p>
         </div>
@@ -286,6 +313,17 @@ export default function EditModulePage({
               Geração em Lote
             </Button>
           </Link>
+          {isSuperAdmin && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmDeleteOpen(true)}
+              className="w-full sm:w-auto text-[#EF3826] border-[#EF3826]/30 hover:bg-[#EF3826]/10"
+            >
+              <Trash2 className="h-4 w-4 shrink-0" />
+              Excluir Módulo
+            </Button>
+          )}
         </div>
       </div>
 
@@ -569,6 +607,16 @@ export default function EditModulePage({
           </div>
         </Card>
       </form>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        onClose={() => setConfirmDeleteOpen(false)}
+        onConfirm={executeDeleteModule}
+        title="Excluir Módulo"
+        description={`Tem certeza que deseja excluir o módulo "${name}" (${code})? Todo o conteúdo programático, layout, matrículas e certificados emitidos serão removidos permanentemente.`}
+        confirmLabel="Excluir Módulo"
+        loading={deleting}
+      />
     </div>
   );
 }
